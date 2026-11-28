@@ -514,6 +514,7 @@ export default function GamePage() {
 
         {/* Canvas — centered, scaled to fit width */}
         <div className="flex justify-center sm:px-2 pt-2">
+          {/* {console.log('inside canvas')} */}
           <div style={{ transform: `scale(${Math.min(1, (typeof window !== 'undefined' ? window.innerWidth - 16 : 360) / (GRID_SIZE * CELL_SIZE))})`, transformOrigin:'top center' }}>
             <GameCanvas players={players} food={food} myPlayerId={playerId} particles={particles} />
           </div>
