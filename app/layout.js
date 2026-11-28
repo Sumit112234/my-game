@@ -9,14 +9,14 @@ import { Toaster } from "@/components/ui/toaster"
 const inter = Inter({ subsets: ["latin"] })
 
 export const metadata = {
-  title: "Fantasy Card Game",
-  description: "Real-time multiplayer card game with AI opponents",
-    generator: 'Sumit'
+  title: "GameHub — Multiplayer Arena",
+  description: "Choose your next match: multiplayer Snake.io or real-time Chess Master.",
+  generator: 'Sumit'
 }
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <body className={inter.className}>
         <ThemeProvider attribute="class" defaultTheme="dark">
           {/* <AuthProvider>
