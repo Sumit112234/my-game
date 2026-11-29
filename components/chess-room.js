@@ -9,6 +9,7 @@ import { isMuted, sound, toggleMute } from '@/lib/soundManager'
 
 const PIECES = { w: { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' }, b: { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' } }
 const PIECE_NAMES = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' }
+const TERMINAL_STATUSES = ['checkmate', 'draw', 'resigned', 'abandoned']
 
 function announceResult(announcedRef, resultStatus, fenValue, winnerColor, playerColor) {
   const resultKey = `${resultStatus}:${fenValue}`
@@ -38,6 +39,7 @@ export default function ChessRoom() {
   const idRef = useRef(null)
   const nameRef = useRef(null)
   const announcedResultRef = useRef(null)
+  const terminalRef = useRef(false)
 
   const myColor = identity?.color
   const isWhiteView = myColor !== 'black'
@@ -55,6 +57,7 @@ export default function ChessRoom() {
     setFen(chess.fen())
     setHistory(chess.history({ verbose: true }))
     setStatus(finalStatus)
+    terminalRef.current = TERMINAL_STATUSES.includes(finalStatus)
     if (eventMessage) setMessage(eventMessage)
     if (finalStatus === 'checkmate') {
       const winnerColor = chess.turn() === 'w' ? 'black' : 'white'
@@ -90,7 +93,8 @@ export default function ChessRoom() {
         if (host && host.playerId !== playerId) { setStatus('error'); setMessage('A white player is already connected for this room.'); return }
         didSetup = true
         const recoveredState = [host, guest].filter(Boolean).sort((a, b) => (b.history?.length || 0) - (a.history?.length || 0))[0]
-        const completedStatus = ['checkmate', 'draw', 'resigned', 'abandoned'].includes(recoveredState?.status) ? recoveredState.status : null
+        const completedStatus = TERMINAL_STATUSES.includes(recoveredState?.status) ? recoveredState.status : null
+        terminalRef.current = Boolean(completedStatus)
         if (recoveredState?.fen) { try { gameRef.current.load(recoveredState.fen); setFen(recoveredState.fen); setHistory(recoveredState.history || []) } catch {} }
         else setFen(gameRef.current.fen())
         const resumedStatus = completedStatus || (guest ? 'active' : recoveredState?.status || 'waiting')
@@ -107,7 +111,8 @@ export default function ChessRoom() {
         const guestState = guest?.history?.length > (host.history?.length || 0) ? guest : host
         if (guestState.fen) { try { gameRef.current.load(guestState.fen); setFen(guestState.fen); setHistory(guestState.history || []) } catch {} }
         setPlayers({ white: host.playerName || 'White', black: playerName })
-        const completedStatus = ['checkmate', 'draw', 'resigned', 'abandoned'].includes(guestState.status) ? guestState.status : 'active'
+        const completedStatus = TERMINAL_STATUSES.includes(guestState.status) ? guestState.status : 'active'
+        terminalRef.current = TERMINAL_STATUSES.includes(completedStatus)
         setStatus(completedStatus)
         setMessage('Connected as Black. White moves first.')
         channel.track({ playerId, playerName, color: 'black', fen: guestState.fen || gameRef.current.fen(), history: guestState.history || [], status: completedStatus })
@@ -128,15 +133,17 @@ export default function ChessRoom() {
     })
     channel.on('presence', { event: 'join' }, ({ newPresences }) => {
       const joined = newPresences.find(player => player.color === 'black')
-      if (joined) { setPlayers(prev => ({ ...prev, black: joined.playerName })); if (role === 'white') { setStatus('active'); setMessage(`${joined.playerName} joined. White to move.`) } }
+      if (joined) { setPlayers(prev => ({ ...prev, black: joined.playerName })); if (role === 'white' && !terminalRef.current) { setStatus('active'); setMessage(`${joined.playerName} joined. White to move.`) } }
     })
     channel.on('presence', { event: 'leave' }, ({ leftPresences }) => {
       const left = leftPresences.find(player => player.playerId !== playerId)
       if (left) { setMessage(`${left.playerName || 'Your opponent'} disconnected. They may reconnect while the room remains open.`); setPlayers(prev => ({ ...prev, [left.color]: '' })) }
     })
-    channel.on('broadcast', { event: 'player_joined' }, ({ payload }) => { setPlayers(prev => ({ ...prev, black: payload.playerName })); setStatus('active'); setMessage(`${payload.playerName} joined. White to move.`) })
+    channel.on('broadcast', { event: 'player_joined' }, ({ payload }) => { setPlayers(prev => ({ ...prev, black: payload.playerName })); if (!terminalRef.current) { setStatus('active'); setMessage(`${payload.playerName} joined. White to move.`) } })
     channel.on('broadcast', { event: 'game_state' }, ({ payload }) => {
       if (!payload?.fen) return
+      const incomingStatus = payload.status || 'active'
+      if (terminalRef.current && !TERMINAL_STATUSES.includes(incomingStatus)) return
       try {
         const previousMoveCount = gameRef.current.history().length
         gameRef.current.load(payload.fen)
@@ -151,7 +158,8 @@ export default function ChessRoom() {
         }
         setFen(payload.fen)
         setHistory(incomingHistory)
-        setStatus(payload.status || 'active')
+        terminalRef.current = TERMINAL_STATUSES.includes(incomingStatus)
+        setStatus(incomingStatus)
         setMessage(payload.message || '')
         setDrawOfferBy(payload.drawOfferBy || null)
         channel.track({ playerId, playerName, color: role, fen: payload.fen, history: incomingHistory, status: payload.status || 'active', drawOfferBy: payload.drawOfferBy || null })
@@ -162,6 +170,7 @@ export default function ChessRoom() {
     channel.on('broadcast', { event: 'resign' }, ({ payload }) => {
       const winnerColor = payload.color === 'white' ? 'black' : 'white'
       announceResult(announcedResultRef, 'resigned', gameRef.current.fen(), winnerColor, roleRef.current)
+      terminalRef.current = true
       setStatus('resigned')
       setMessage(`${payload.playerName} resigned. ${winnerColor === 'white' ? 'White' : 'Black'} wins.`)
     })
@@ -211,6 +220,7 @@ export default function ChessRoom() {
     if (status !== 'active') return
     channelRef.current?.send({ type: 'broadcast', event: 'resign', payload: { playerName: identity.name, color: myColor } })
     announceResult(announcedResultRef, 'resigned', gameRef.current.fen(), myColor === 'white' ? 'black' : 'white', myColor)
+    terminalRef.current = true
     setStatus('resigned')
     setMessage(`You resigned. ${myColor === 'white' ? 'Black' : 'White'} wins.`)
   }
