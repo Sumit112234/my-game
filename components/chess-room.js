@@ -32,6 +32,14 @@ function restorePosition(fenValue, moveHistory) {
   return loadedGame
 }
 
+function extendsMoveLine(incomingHistory, currentHistory) {
+  if (incomingHistory.length < currentHistory.length) return false
+  return currentHistory.every((move, index) => {
+    const incomingMove = incomingHistory[index]
+    return incomingMove && move.from === incomingMove.from && move.to === incomingMove.to && (move.promotion || null) === (incomingMove.promotion || null)
+  })
+}
+
 export default function ChessRoom() {
   const { roomId: rawRoomId } = useParams()
   const roomId = String(rawRoomId || '').toUpperCase()
@@ -161,7 +169,7 @@ export default function ChessRoom() {
       if (terminalRef.current && !TERMINAL_STATUSES.includes(incomingStatus)) return
       try {
         const incomingHistory = payload.history || []
-        if (incomingHistory.length < historyRef.current.length) return
+        if (!extendsMoveLine(incomingHistory, historyRef.current)) return
         const previousMoveCount = historyRef.current.length
         gameRef.current = restorePosition(payload.fen, incomingHistory)
         historyRef.current = incomingHistory
