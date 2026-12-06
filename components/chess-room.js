@@ -18,6 +18,20 @@ function announceResult(announcedRef, resultStatus, fenValue, winnerColor, playe
   sound[playerColor === winnerColor ? 'win' : 'lose']?.()
 }
 
+function restorePosition(fenValue, moveHistory) {
+  const replayedGame = new Chess()
+  try {
+    for (const move of moveHistory || []) {
+      replayedGame.move(move.san || { from: move.from, to: move.to, promotion: move.promotion })
+    }
+    if (replayedGame.fen() === fenValue) return replayedGame
+  } catch {}
+
+  const loadedGame = new Chess()
+  loadedGame.load(fenValue)
+  return loadedGame
+}
+
 export default function ChessRoom() {
   const { roomId: rawRoomId } = useParams()
   const roomId = String(rawRoomId || '').toUpperCase()
@@ -26,6 +40,7 @@ export default function ChessRoom() {
   const [players, setPlayers] = useState({ white: '', black: '' })
   const [fen, setFen] = useState('')
   const [history, setHistory] = useState([])
+  const historyRef = useRef([])
   const [selected, setSelected] = useState(null)
   const [promotion, setPromotion] = useState(null)
   const [status, setStatus] = useState('connecting')
@@ -55,7 +70,7 @@ export default function ChessRoom() {
     const chess = gameRef.current
     const finalStatus = nextStatus || (chess.isCheckmate() ? 'checkmate' : chess.isDraw() ? 'draw' : 'active')
     setFen(chess.fen())
-    setHistory(chess.history({ verbose: true }))
+    setHistory(historyRef.current)
     setStatus(finalStatus)
     terminalRef.current = TERMINAL_STATUSES.includes(finalStatus)
     if (eventMessage) setMessage(eventMessage)
@@ -63,9 +78,9 @@ export default function ChessRoom() {
       const winnerColor = chess.turn() === 'w' ? 'black' : 'white'
       announceResult(announcedResultRef, finalStatus, chess.fen(), winnerColor, roleRef.current)
     }
-    channelRef.current?.send({ type: 'broadcast', event: 'game_state', payload: { fen: chess.fen(), history: chess.history({ verbose: true }), status: finalStatus, message: eventMessage || '', drawOfferBy: null } })
+    channelRef.current?.send({ type: 'broadcast', event: 'game_state', payload: { fen: chess.fen(), history: historyRef.current, status: finalStatus, message: eventMessage || '', drawOfferBy: null } })
     setDrawOfferBy(null)
-    channelRef.current?.track({ playerId: idRef.current, playerName: nameRef.current, color: roleRef.current, fen: chess.fen(), history: chess.history({ verbose: true }), status: finalStatus, drawOfferBy: null })
+    channelRef.current?.track({ playerId: idRef.current, playerName: nameRef.current, color: roleRef.current, fen: chess.fen(), history: historyRef.current, status: finalStatus, drawOfferBy: null })
   }, [])
 
   useEffect(() => {
@@ -95,8 +110,8 @@ export default function ChessRoom() {
         const recoveredState = [host, guest].filter(Boolean).sort((a, b) => (b.history?.length || 0) - (a.history?.length || 0))[0]
         const completedStatus = TERMINAL_STATUSES.includes(recoveredState?.status) ? recoveredState.status : null
         terminalRef.current = Boolean(completedStatus)
-        if (recoveredState?.fen) { try { gameRef.current.load(recoveredState.fen); setFen(recoveredState.fen); setHistory(recoveredState.history || []) } catch {} }
-        else setFen(gameRef.current.fen())
+        if (recoveredState?.fen) { try { gameRef.current = restorePosition(recoveredState.fen, recoveredState.history || []); historyRef.current = recoveredState.history || []; setFen(recoveredState.fen); setHistory(historyRef.current) } catch {} }
+        else { historyRef.current = []; setFen(gameRef.current.fen()) }
         const resumedStatus = completedStatus || (guest ? 'active' : recoveredState?.status || 'waiting')
         setStatus(resumedStatus)
         setPlayers({ white: playerName, black: guest?.playerName || '' })
@@ -109,7 +124,7 @@ export default function ChessRoom() {
         if (guest && guest.playerId !== playerId) { setStatus('error'); setMessage('This room already has two players.'); return }
         didSetup = true
         const guestState = guest?.history?.length > (host.history?.length || 0) ? guest : host
-        if (guestState.fen) { try { gameRef.current.load(guestState.fen); setFen(guestState.fen); setHistory(guestState.history || []) } catch {} }
+        if (guestState.fen) { try { gameRef.current = restorePosition(guestState.fen, guestState.history || []); historyRef.current = guestState.history || []; setFen(guestState.fen); setHistory(historyRef.current) } catch {} }
         setPlayers({ white: host.playerName || 'White', black: playerName })
         const completedStatus = TERMINAL_STATUSES.includes(guestState.status) ? guestState.status : 'active'
         terminalRef.current = TERMINAL_STATUSES.includes(completedStatus)
@@ -145,9 +160,11 @@ export default function ChessRoom() {
       const incomingStatus = payload.status || 'active'
       if (terminalRef.current && !TERMINAL_STATUSES.includes(incomingStatus)) return
       try {
-        const previousMoveCount = gameRef.current.history().length
-        gameRef.current.load(payload.fen)
         const incomingHistory = payload.history || []
+        if (incomingHistory.length < historyRef.current.length) return
+        const previousMoveCount = historyRef.current.length
+        gameRef.current = restorePosition(payload.fen, incomingHistory)
+        historyRef.current = incomingHistory
         if (incomingHistory.length > previousMoveCount) {
           const incomingMove = incomingHistory[incomingHistory.length - 1]
           sound[incomingMove?.captured ? 'capture' : 'move']?.()
@@ -201,6 +218,7 @@ export default function ChessRoom() {
     if (candidates.some(move => move.promotion) && !promotionPiece) { setPromotion({ from, to }); return }
     try {
       const playedMove = chess.move({ from, to, promotion: promotionPiece })
+      historyRef.current = [...historyRef.current, playedMove]
       sound[playedMove.captured ? 'capture' : 'move']?.()
       setSelected(null)
       setPromotion(null)
