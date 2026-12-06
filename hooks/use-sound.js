@@ -14,8 +14,6 @@ export function useSound() {
       gameWin: new Audio("/sounds/game-win.mp3"),
       chatMessage: new Audio("/sounds/chat-message.mp3"),
     }
-
-    // Set volume for all sounds
     Object.values(soundsRef.current).forEach((sound) => {
       sound.volume = 0.5
     })
