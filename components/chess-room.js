@@ -3,10 +3,34 @@ import { Chess } from 'chess.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
-import { ArrowLeft, Check, Copy, Flag, Handshake, RotateCcw, ShieldAlert } from 'lucide-react'
+import { ArrowLeft, Check, Copy, Flag, Handshake, RotateCcw, ShieldAlert, Volume2, VolumeX } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
+import { isMuted, sound, toggleMute } from '@/lib/soundManager'
 
 const PIECES = { w: { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' }, b: { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' } }
+const PIECE_NAMES = { k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' }
+const TERMINAL_STATUSES = ['checkmate', 'draw', 'resigned', 'abandoned']
+
+function announceResult(announcedRef, resultStatus, fenValue, winnerColor, playerColor) {
+  const resultKey = `${resultStatus}:${fenValue}`
+  if (announcedRef.current === resultKey) return
+  announcedRef.current = resultKey
+  sound[playerColor === winnerColor ? 'win' : 'lose']?.()
+}
+
+function restorePosition(fenValue, moveHistory) {
+  const replayedGame = new Chess()
+  try {
+    for (const move of moveHistory || []) {
+      replayedGame.move(move.san || { from: move.from, to: move.to, promotion: move.promotion })
+    }
+    if (replayedGame.fen() === fenValue) return replayedGame
+  } catch {}
+
+  const loadedGame = new Chess()
+  loadedGame.load(fenValue)
+  return loadedGame
+}
 
 export default function ChessRoom() {
   const { roomId: rawRoomId } = useParams()
@@ -16,17 +40,21 @@ export default function ChessRoom() {
   const [players, setPlayers] = useState({ white: '', black: '' })
   const [fen, setFen] = useState('')
   const [history, setHistory] = useState([])
+  const historyRef = useRef([])
   const [selected, setSelected] = useState(null)
   const [promotion, setPromotion] = useState(null)
   const [status, setStatus] = useState('connecting')
   const [message, setMessage] = useState('Connecting to the room…')
   const [drawOfferBy, setDrawOfferBy] = useState(null)
   const [copied, setCopied] = useState(false)
+  const [muted, setMuted] = useState(isMuted)
   const gameRef = useRef(new Chess())
   const channelRef = useRef(null)
   const roleRef = useRef(null)
   const idRef = useRef(null)
   const nameRef = useRef(null)
+  const announcedResultRef = useRef(null)
+  const terminalRef = useRef(false)
 
   const myColor = identity?.color
   const isWhiteView = myColor !== 'black'
@@ -42,12 +70,17 @@ export default function ChessRoom() {
     const chess = gameRef.current
     const finalStatus = nextStatus || (chess.isCheckmate() ? 'checkmate' : chess.isDraw() ? 'draw' : 'active')
     setFen(chess.fen())
-    setHistory(chess.history({ verbose: true }))
+    setHistory(historyRef.current)
     setStatus(finalStatus)
+    terminalRef.current = TERMINAL_STATUSES.includes(finalStatus)
     if (eventMessage) setMessage(eventMessage)
-    channelRef.current?.send({ type: 'broadcast', event: 'game_state', payload: { fen: chess.fen(), history: chess.history({ verbose: true }), status: finalStatus, message: eventMessage || '', drawOfferBy: null } })
+    if (finalStatus === 'checkmate') {
+      const winnerColor = chess.turn() === 'w' ? 'black' : 'white'
+      announceResult(announcedResultRef, finalStatus, chess.fen(), winnerColor, roleRef.current)
+    }
+    channelRef.current?.send({ type: 'broadcast', event: 'game_state', payload: { fen: chess.fen(), history: historyRef.current, status: finalStatus, message: eventMessage || '', drawOfferBy: null } })
     setDrawOfferBy(null)
-    channelRef.current?.track({ playerId: idRef.current, playerName: nameRef.current, color: roleRef.current, fen: chess.fen(), history: chess.history({ verbose: true }), status: finalStatus, drawOfferBy: null })
+    channelRef.current?.track({ playerId: idRef.current, playerName: nameRef.current, color: roleRef.current, fen: chess.fen(), history: historyRef.current, status: finalStatus, drawOfferBy: null })
   }, [])
 
   useEffect(() => {
@@ -75,9 +108,10 @@ export default function ChessRoom() {
         if (host && host.playerId !== playerId) { setStatus('error'); setMessage('A white player is already connected for this room.'); return }
         didSetup = true
         const recoveredState = [host, guest].filter(Boolean).sort((a, b) => (b.history?.length || 0) - (a.history?.length || 0))[0]
-        const completedStatus = ['checkmate', 'draw', 'resigned', 'abandoned'].includes(recoveredState?.status) ? recoveredState.status : null
-        if (recoveredState?.fen) { try { gameRef.current.load(recoveredState.fen); setFen(recoveredState.fen); setHistory(recoveredState.history || []) } catch {} }
-        else setFen(gameRef.current.fen())
+        const completedStatus = TERMINAL_STATUSES.includes(recoveredState?.status) ? recoveredState.status : null
+        terminalRef.current = Boolean(completedStatus)
+        if (recoveredState?.fen) { try { gameRef.current = restorePosition(recoveredState.fen, recoveredState.history || []); historyRef.current = recoveredState.history || []; setFen(recoveredState.fen); setHistory(historyRef.current) } catch {} }
+        else { historyRef.current = []; setFen(gameRef.current.fen()) }
         const resumedStatus = completedStatus || (guest ? 'active' : recoveredState?.status || 'waiting')
         setStatus(resumedStatus)
         setPlayers({ white: playerName, black: guest?.playerName || '' })
@@ -90,9 +124,10 @@ export default function ChessRoom() {
         if (guest && guest.playerId !== playerId) { setStatus('error'); setMessage('This room already has two players.'); return }
         didSetup = true
         const guestState = guest?.history?.length > (host.history?.length || 0) ? guest : host
-        if (guestState.fen) { try { gameRef.current.load(guestState.fen); setFen(guestState.fen); setHistory(guestState.history || []) } catch {} }
+        if (guestState.fen) { try { gameRef.current = restorePosition(guestState.fen, guestState.history || []); historyRef.current = guestState.history || []; setFen(guestState.fen); setHistory(historyRef.current) } catch {} }
         setPlayers({ white: host.playerName || 'White', black: playerName })
-        const completedStatus = ['checkmate', 'draw', 'resigned', 'abandoned'].includes(guestState.status) ? guestState.status : 'active'
+        const completedStatus = TERMINAL_STATUSES.includes(guestState.status) ? guestState.status : 'active'
+        terminalRef.current = TERMINAL_STATUSES.includes(completedStatus)
         setStatus(completedStatus)
         setMessage('Connected as Black. White moves first.')
         channel.track({ playerId, playerName, color: 'black', fen: guestState.fen || gameRef.current.fen(), history: guestState.history || [], status: completedStatus })
@@ -113,28 +148,49 @@ export default function ChessRoom() {
     })
     channel.on('presence', { event: 'join' }, ({ newPresences }) => {
       const joined = newPresences.find(player => player.color === 'black')
-      if (joined) { setPlayers(prev => ({ ...prev, black: joined.playerName })); if (role === 'white') { setStatus('active'); setMessage(`${joined.playerName} joined. White to move.`) } }
+      if (joined) { setPlayers(prev => ({ ...prev, black: joined.playerName })); if (role === 'white' && !terminalRef.current) { setStatus('active'); setMessage(`${joined.playerName} joined. White to move.`) } }
     })
     channel.on('presence', { event: 'leave' }, ({ leftPresences }) => {
       const left = leftPresences.find(player => player.playerId !== playerId)
       if (left) { setMessage(`${left.playerName || 'Your opponent'} disconnected. They may reconnect while the room remains open.`); setPlayers(prev => ({ ...prev, [left.color]: '' })) }
     })
-    channel.on('broadcast', { event: 'player_joined' }, ({ payload }) => { setPlayers(prev => ({ ...prev, black: payload.playerName })); setStatus('active'); setMessage(`${payload.playerName} joined. White to move.`) })
+    channel.on('broadcast', { event: 'player_joined' }, ({ payload }) => { setPlayers(prev => ({ ...prev, black: payload.playerName })); if (!terminalRef.current) { setStatus('active'); setMessage(`${payload.playerName} joined. White to move.`) } })
     channel.on('broadcast', { event: 'game_state' }, ({ payload }) => {
       if (!payload?.fen) return
+      const incomingStatus = payload.status || 'active'
+      if (terminalRef.current && !TERMINAL_STATUSES.includes(incomingStatus)) return
       try {
-        gameRef.current.load(payload.fen)
+        const incomingHistory = payload.history || []
+        if (incomingHistory.length < historyRef.current.length) return
+        const previousMoveCount = historyRef.current.length
+        gameRef.current = restorePosition(payload.fen, incomingHistory)
+        historyRef.current = incomingHistory
+        if (incomingHistory.length > previousMoveCount) {
+          const incomingMove = incomingHistory[incomingHistory.length - 1]
+          sound[incomingMove?.captured ? 'capture' : 'move']?.()
+        }
+        if (payload.status === 'checkmate') {
+          const winnerColor = payload.fen.split(' ')[1] === 'w' ? 'black' : 'white'
+          announceResult(announcedResultRef, payload.status, payload.fen, winnerColor, roleRef.current)
+        }
         setFen(payload.fen)
-        setHistory(payload.history || [])
-        setStatus(payload.status || 'active')
+        setHistory(incomingHistory)
+        terminalRef.current = TERMINAL_STATUSES.includes(incomingStatus)
+        setStatus(incomingStatus)
         setMessage(payload.message || '')
         setDrawOfferBy(payload.drawOfferBy || null)
-        channel.track({ playerId, playerName, color: role, fen: payload.fen, history: payload.history || [], status: payload.status || 'active', drawOfferBy: payload.drawOfferBy || null })
+        channel.track({ playerId, playerName, color: role, fen: payload.fen, history: incomingHistory, status: payload.status || 'active', drawOfferBy: payload.drawOfferBy || null })
       } catch { setMessage('Received an invalid game update. Please reconnect to the room.') }
     })
     channel.on('broadcast', { event: 'draw_offer' }, ({ payload }) => { setDrawOfferBy(payload.playerId); setMessage(`${payload.playerName} offered a draw.`) })
     channel.on('broadcast', { event: 'draw_declined' }, () => { setDrawOfferBy(null); setMessage('Draw offer declined. The game continues.') })
-    channel.on('broadcast', { event: 'resign' }, ({ payload }) => { setStatus('resigned'); setMessage(`${payload.playerName} resigned. ${payload.color === 'white' ? 'Black' : 'White'} wins.`) })
+    channel.on('broadcast', { event: 'resign' }, ({ payload }) => {
+      const winnerColor = payload.color === 'white' ? 'black' : 'white'
+      announceResult(announcedResultRef, 'resigned', gameRef.current.fen(), winnerColor, roleRef.current)
+      terminalRef.current = true
+      setStatus('resigned')
+      setMessage(`${payload.playerName} resigned. ${winnerColor === 'white' ? 'White' : 'Black'} wins.`)
+    })
     channel.subscribe(async subscriptionStatus => {
       if (subscriptionStatus === 'SUBSCRIBED') {
         setStatus('connecting')
@@ -161,7 +217,9 @@ export default function ChessRoom() {
     if (!candidates.length) return
     if (candidates.some(move => move.promotion) && !promotionPiece) { setPromotion({ from, to }); return }
     try {
-      chess.move({ from, to, promotion: promotionPiece })
+      const playedMove = chess.move({ from, to, promotion: promotionPiece })
+      historyRef.current = [...historyRef.current, playedMove]
+      sound[playedMove.captured ? 'capture' : 'move']?.()
       setSelected(null)
       setPromotion(null)
       publishState(undefined, chess.isCheckmate() ? `${myColor === 'white' ? 'White' : 'Black'} delivered checkmate.` : chess.isDraw() ? 'The game ended in a draw.' : chess.isCheck() ? `${chess.turn() === 'w' ? 'White' : 'Black'} is in check.` : '')
@@ -179,6 +237,8 @@ export default function ChessRoom() {
   function resign() {
     if (status !== 'active') return
     channelRef.current?.send({ type: 'broadcast', event: 'resign', payload: { playerName: identity.name, color: myColor } })
+    announceResult(announcedResultRef, 'resigned', gameRef.current.fen(), myColor === 'white' ? 'black' : 'white', myColor)
+    terminalRef.current = true
     setStatus('resigned')
     setMessage(`You resigned. ${myColor === 'white' ? 'Black' : 'White'} wins.`)
   }
@@ -213,12 +273,12 @@ export default function ChessRoom() {
 
   return <main className="chess-room min-h-screen px-4 py-5 text-white sm:px-7 sm:py-8">
     <div className="mx-auto max-w-6xl">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-4"><Link href="/chess" className="inline-flex items-center gap-2 font-mono text-xs tracking-widest text-white/45 hover:text-neon-blue"><ArrowLeft className="size-4" /> CHESS LOBBY</Link><button onClick={copyRoomId} className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 font-mono text-xs tracking-widest text-white/60 hover:text-white"><span>ROOM {roomId}</span>{copied ? <Check className="size-4 text-neon-green" /> : <Copy className="size-4" />}</button></header>
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-4"><Link href="/chess" className="inline-flex items-center gap-2 font-mono text-xs tracking-widest text-white/65 transition hover:text-neon-blue"><ArrowLeft className="size-4" /> CHESS LOBBY</Link><div className="flex items-center gap-2"><button type="button" onClick={() => { const nextMuted = toggleMute(); setMuted(nextMuted) }} aria-label={muted ? 'Turn game sounds on' : 'Mute game sounds'} aria-pressed={!muted} className="inline-flex size-10 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-white/70 transition hover:border-neon-blue/40 hover:text-white">{muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}</button><button onClick={copyRoomId} className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 font-mono text-xs tracking-widest text-white/75 transition hover:border-neon-blue/40 hover:text-white"><span>ROOM {roomId}</span>{copied ? <Check className="size-4 text-neon-green" /> : <Copy className="size-4" />}</button></div></header>
       {status === 'error' ? <section className="mx-auto max-w-xl rounded-2xl border border-rose-400/20 bg-rose-400/[0.05] p-8 text-center"><ShieldAlert className="mx-auto size-9 text-rose-300" /><h1 className="mt-4 font-display text-2xl font-bold">Room unavailable</h1><p className="mt-2 text-white/55">{message}</p><Link href="/chess" className="mt-6 inline-flex rounded-xl bg-neon-blue px-5 py-3 font-display text-xs font-bold text-[#041019]">BACK TO LOBBY</Link></section> : <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
         <section className="mx-auto w-full max-w-[680px]">
           <div className="mb-3 flex items-center justify-between rounded-xl border border-white/[0.08] bg-white/[0.025] px-4 py-3"><div><p className="font-mono text-[10px] tracking-[0.17em] text-white/35">{myColor === 'white' ? 'BLACK' : 'WHITE'} · OPPONENT</p><p className="mt-1 font-display font-semibold">{opponentName}</p></div><span className={`rounded-full px-3 py-1 font-mono text-[10px] tracking-wider ${status === 'active' ? 'bg-neon-green/10 text-neon-green' : 'bg-white/[0.06] text-white/45'}`}>{status === 'active' ? 'CONNECTED' : status === 'waiting' ? 'WAITING' : status.toUpperCase()}</span></div>
           <div className="chess-board" role="grid" aria-label="Chess board">
-            {squares.map(({ square, row, col }) => { const piece = gameRef.current.get(square); const light = (row + col) % 2 === 1; const isLegal = legalTargets.includes(square); const isLast = lastMove && (lastMove.from === square || lastMove.to === square); const isKingCheck = kingSquare === square; return <button key={square} type="button" role="gridcell" aria-label={`${square}${piece ? ` ${piece.color === 'w' ? 'White' : 'Black'} ${piece.type}` : ''}${isLegal ? ', legal move' : ''}`} onClick={() => selectSquare(square)} className={`chess-square ${light ? 'square-light' : 'square-dark'} ${selected === square ? 'square-selected' : ''} ${isLast ? 'square-last' : ''} ${isKingCheck ? 'square-check' : ''}`}><span aria-hidden="true" className={`chess-piece ${piece?.color === 'w' ? 'piece-white' : 'piece-black'}`}>{piece ? PIECES[piece.color][piece.type] : ''}</span>{isLegal && <span className={`move-indicator ${piece ? 'move-capture' : ''}`} aria-hidden="true" />}{col === 0 && <span className="board-coordinate coordinate-rank" aria-hidden="true">{square[1]}</span>}{row === 7 && <span className="board-coordinate coordinate-file" aria-hidden="true">{square[0]}</span>}</button> })}
+            {squares.map(({ square, row, col }) => { const piece = gameRef.current.get(square); const light = (row + col) % 2 === 1; const isLegal = legalTargets.includes(square); const isLast = lastMove && (lastMove.from === square || lastMove.to === square); const isKingCheck = kingSquare === square; return <button key={square} type="button" role="gridcell" aria-label={`${square}${piece ? ` ${piece.color === 'w' ? 'White' : 'Black'} ${PIECE_NAMES[piece.type]}` : ''}${isLegal ? ', legal move' : ''}`} onClick={() => selectSquare(square)} className={`chess-square ${light ? 'square-light' : 'square-dark'} ${selected === square ? 'square-selected' : ''} ${isLast ? 'square-last' : ''} ${isKingCheck ? 'square-check' : ''}`}><span aria-hidden="true" className={`chess-piece ${piece?.color === 'w' ? 'piece-white' : 'piece-black'}`}>{piece ? PIECES[piece.color][piece.type] : ''}</span>{isLegal && <span className={`move-indicator ${piece ? 'move-capture' : ''}`} aria-hidden="true" />}{col === 0 && <span className="board-coordinate coordinate-rank" aria-hidden="true">{square[1]}</span>}{row === 7 && <span className="board-coordinate coordinate-file" aria-hidden="true">{square[0]}</span>}</button> })}
           </div>
           <div className="mt-3 flex items-center justify-between rounded-xl border border-white/[0.08] bg-white/[0.025] px-4 py-3"><div><p className="font-mono text-[10px] tracking-[0.17em] text-white/35">{myColor === 'white' ? 'WHITE' : 'BLACK'} · YOU</p><p className="mt-1 font-display font-semibold">{myName}</p></div><span className="font-mono text-[10px] tracking-widest text-neon-blue">{status === 'active' ? turn === myColor ? 'YOUR TURN' : 'OPPONENT’S TURN' : status.toUpperCase()}</span></div>
         </section>
