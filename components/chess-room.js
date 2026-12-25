@@ -79,8 +79,15 @@ export default function ChessRoom() {
   const showCaptureNotice = useCallback((move) => {
     if (!move?.captured) return
     window.clearTimeout(captureTimerRef.current)
-    setCaptureNotice({ san: move.san, piece: PIECES[move.color === 'w' ? 'b' : 'w'][move.captured], name: PIECE_NAMES[move.captured] })
-    captureTimerRef.current = window.setTimeout(() => setCaptureNotice(null), 2700)
+    const capturingColor = move.color === 'w' ? 'white' : 'black'
+    const isCapturer = roleRef.current === capturingColor
+    if (move.captured === 'q') sound[isCapturer ? 'queenCaptureWin' : 'queenCaptureLoss']?.()
+    else {
+      sound[`capture_${move.captured}`]?.()
+      if (Math.random() < 0.3) sound.captureVoice?.(PIECE_NAMES[move.captured])
+    }
+    setCaptureNotice({ id: `${Date.now()}-${Math.random()}`, san: move.san, piece: PIECES[move.color === 'w' ? 'b' : 'w'][move.captured], name: PIECE_NAMES[move.captured], image: `/capture-${PIECE_NAMES[move.captured]}.png`, isCapturer })
+    captureTimerRef.current = window.setTimeout(() => setCaptureNotice(null), 2850)
   }, [])
 
   useEffect(() => () => window.clearTimeout(captureTimerRef.current), [])
@@ -186,8 +193,8 @@ export default function ChessRoom() {
         historyRef.current = incomingHistory
         if (incomingHistory.length > previousMoveCount) {
           const incomingMove = incomingHistory[incomingHistory.length - 1]
-          sound[incomingMove?.captured ? 'capture' : 'move']?.()
-          showCaptureNotice(incomingMove)
+          if (incomingMove?.captured) showCaptureNotice(incomingMove)
+          else sound.move?.()
         }
         if (payload.status === 'checkmate') {
           const winnerColor = payload.fen.split(' ')[1] === 'w' ? 'black' : 'white'
@@ -239,8 +246,8 @@ export default function ChessRoom() {
     try {
       const playedMove = chess.move({ from, to, promotion: promotionPiece })
       historyRef.current = [...historyRef.current, playedMove]
-      sound[playedMove.captured ? 'capture' : 'move']?.()
-      showCaptureNotice(playedMove)
+      if (playedMove.captured) showCaptureNotice(playedMove)
+      else sound.move?.()
       setSelected(null)
       setPromotion(null)
       publishState(undefined, chess.isCheckmate() ? `${myColor === 'white' ? 'White' : 'Black'} delivered checkmate.` : chess.isDraw() ? 'The game ended in a draw.' : chess.isCheck() ? `${chess.turn() === 'w' ? 'White' : 'Black'} is in check.` : '')
@@ -300,6 +307,7 @@ export default function ChessRoom() {
           <div className="mb-3 flex items-center justify-between rounded-xl border border-white/[0.08] bg-white/[0.025] px-4 py-3"><div><p className="font-mono text-[10px] tracking-[0.17em] text-white/35">{myColor === 'white' ? 'BLACK' : 'WHITE'} · OPPONENT</p><p className="mt-1 font-display font-semibold">{opponentName}</p></div><span className={`rounded-full px-3 py-1 font-mono text-[10px] tracking-wider ${status === 'active' ? 'bg-neon-green/10 text-neon-green' : 'bg-white/[0.06] text-white/45'}`}>{status === 'active' ? 'CONNECTED' : status === 'waiting' ? 'WAITING' : status.toUpperCase()}</span></div>
           <div className="chess-board" role="grid" aria-label="Chess board">
             {squares.map(({ square, row, col }) => { const piece = gameRef.current.get(square); const light = (row + col) % 2 === 1; const isLegal = legalTargets.includes(square); const isLast = lastMove && (lastMove.from === square || lastMove.to === square); const isKingCheck = kingSquare === square; return <button key={square} type="button" role="gridcell" aria-label={`${square}${piece ? ` ${piece.color === 'w' ? 'White' : 'Black'} ${PIECE_NAMES[piece.type]}` : ''}${isLegal ? ', legal move' : ''}`} onClick={() => selectSquare(square)} className={`chess-square ${light ? 'square-light' : 'square-dark'} ${selected === square ? 'square-selected' : ''} ${isLast ? 'square-last' : ''} ${isKingCheck ? 'square-check' : ''}`}><span aria-hidden="true" className={`chess-piece ${piece?.color === 'w' ? 'piece-white' : 'piece-black'} ${piece && lastMove?.to === square ? 'chess-piece-arrive' : ''}`}>{piece ? PIECES[piece.color][piece.type] : ''}</span>{isLegal && <span className={`move-indicator ${piece ? 'move-capture' : ''}`} aria-hidden="true" />}{col === 0 && <span className="board-coordinate coordinate-rank" aria-hidden="true">{square[1]}</span>}{row === 7 && <span className="board-coordinate coordinate-file" aria-hidden="true">{square[0]}</span>}</button> })}
+            {captureNotice && <div key={captureNotice.id} className={`capture-impact ${captureNotice.name === 'queen' ? 'capture-impact-queen' : ''}`} role="status" aria-live="polite"><img src={captureNotice.image} alt="" className="capture-impact-image" /><div className="capture-impact-copy"><p>{captureNotice.name === 'queen' ? (captureNotice.isCapturer ? 'QUEEN CAPTURED' : 'YOUR QUEEN FELL') : 'PIECE CAPTURED'}</p><span>{captureNotice.san} · {captureNotice.name}</span></div></div>}
           </div>
           <div className="mt-3 flex items-center justify-between rounded-xl border border-white/[0.08] bg-white/[0.025] px-4 py-3"><div><p className="font-mono text-[10px] tracking-[0.17em] text-white/35">{myColor === 'white' ? 'WHITE' : 'BLACK'} · YOU</p><p className="mt-1 font-display font-semibold">{myName}</p></div><span className="font-mono text-[10px] tracking-widest text-neon-blue">{status === 'active' ? turn === myColor ? 'YOUR TURN' : 'OPPONENT’S TURN' : status.toUpperCase()}</span></div>
         </section>
@@ -309,7 +317,6 @@ export default function ChessRoom() {
           <p className="px-1 font-mono text-[9px] leading-relaxed text-white/25">Realtime room uses transient broadcast and presence. Disconnecting both players ends recovery; moves are not saved to a database.</p>
         </aside>
       </div>}
-      {captureNotice && <div className="capture-toast" role="status" aria-live="polite"><img src="/capture-burst.png" alt="" className="capture-burst" /><div><p className="font-display text-sm font-bold tracking-wide text-white">Piece captured</p><p className="mt-1 font-mono text-xs text-white/65">{captureNotice.san} · {captureNotice.name} taken</p></div><span aria-hidden="true" className="capture-piece">{captureNotice.piece}</span></div>}
       {promotion && <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-labelledby="promotion-title"><div className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#10151f] p-6"><h2 id="promotion-title" className="font-display text-lg font-bold">Promote pawn</h2><p className="mt-1 text-sm text-white/50">Choose a piece for your pawn.</p><div className="mt-5 grid grid-cols-4 gap-2">{['q', 'r', 'b', 'n'].map(piece => <button key={piece} onClick={() => playMove(promotion.from, promotion.to, piece)} className="rounded-xl border border-white/10 py-3 text-4xl hover:border-neon-blue/60" aria-label={`Promote to ${piece}`}>{PIECES[myColor === 'white' ? 'w' : 'b'][piece]}</button>)}</div></div></div>}
     </div>
   </main>
