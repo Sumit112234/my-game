@@ -1,15 +1,44 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Eye, RotateCcw, Trophy } from 'lucide-react'
-import { CATEGORY_COLORS } from '@/lib/parchi/client'
+import { CATEGORY_COLORS, CHIT_CATEGORY_CLASSES, winningCategory } from '@/lib/parchi/client'
+import { playParchiSound, unlockParchiAudio } from '@/lib/parchi/sound'
 import ChitCard from './chit-card'
 import PlayerSeat from './player-seat'
 import ActivityFeed from './activity-feed'
 import RulesCard from './rules-card'
+import DealIntro from './deal-intro'
+
+const INTRO_KEY_PREFIX = 'parchiDealShown:'
+
+function introWasShown(roomId, key) {
+  try {
+    return sessionStorage.getItem(INTRO_KEY_PREFIX + roomId) === key
+  } catch {
+    return false
+  }
+}
+
+function markIntroShown(roomId, key) {
+  try {
+    sessionStorage.setItem(INTRO_KEY_PREFIX + roomId, key)
+  } catch {}
+}
 
 export default function TableView({ viewer, you, isHost, pending, onPass, onWin, onRematch, onShowResult, onNotice }) {
   const [selectedId, setSelectedId] = useState(null)
+  const [intro, setIntro] = useState(null)
+  const [fly, setFly] = useState(null)
+  const [catchId, setCatchId] = useState(null)
+  const [shaking, setShaking] = useState(false)
+  const tableRef = useRef(null)
+  const handRef = useRef(null)
+  const flyTimers = useRef([])
+  const lastMoveIdRef = useRef(viewer.lastMove?.id ?? null)
+  const rejectRef = useRef({ id: null, primed: false })
+  const introShownRef = useRef(null)
+  const introActiveRef = useRef(false)
 
   const finished = viewer.status === 'finished'
   const cards = you?.hand || []
@@ -17,11 +46,126 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
   const handKey = cards.map((chit) => chit.id).join(',')
   const isMyTurn = Boolean(you?.canPass)
   const selected = cards.find((chit) => chit.id === selectedId && chit.id !== lockedId) || null
-  const winningHand = cards.length === 4 && cards.every((chit) => chit.category === cards[0].category)
+  const winningCat = winningCategory(cards)
+  const hasWinningHand = winningCat !== null && !finished
+  const introActive = Boolean(intro)
+  introActiveRef.current = introActive
+
+  const introKey = viewer.status === 'active' && viewer.startedAt ? `${viewer.round}:${viewer.startedAt}` : null
 
   useEffect(() => {
     setSelectedId(null)
   }, [handKey])
+
+  // Shuffle + deal opener: once per round per browser tab, skipped for reduced motion.
+  useEffect(() => {
+    if (!introKey) {
+      introShownRef.current = null
+      return
+    }
+    if (introShownRef.current === introKey) return
+    introShownRef.current = introKey
+    if (introWasShown(viewer.roomId, introKey)) return
+    markIntroShown(viewer.roomId, introKey)
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    setIntro({ key: introKey })
+  }, [introKey, viewer.roomId])
+
+  const stopFlyTimers = () => {
+    for (const timer of flyTimers.current) clearTimeout(timer)
+    flyTimers.current = []
+  }
+
+  // A chit changed hands: fly it across the table and play the matching sound.
+  useEffect(() => {
+    const move = viewer.lastMove
+    const previous = lastMoveIdRef.current
+    lastMoveIdRef.current = move?.id ?? null
+    if (!move || previous === move.id || introActiveRef.current) return
+
+    unlockParchiAudio()
+    const incoming = move.toId === you?.id
+    if (incoming) {
+      playParchiSound('receive')
+      try {
+        navigator.vibrate?.(35)
+      } catch {}
+    } else {
+      playParchiSound('pass')
+    }
+
+    const table = tableRef.current
+    if (!table) return
+    // Anchors live in viewport coordinates and are clamped on screen, so the flying chit stays
+    // visible on phones even when the seats have scrolled above the hand.
+    const clamp = (value, min, max) => Math.min(Math.max(value, min), max)
+    const anchorOf = (playerId) => {
+      let rect = null
+      let y = 0
+      if (playerId === you?.id) {
+        const hand = handRef.current
+        if (!hand) return null
+        rect = hand.getBoundingClientRect()
+        y = rect.top + 34
+      } else {
+        const seat = table.querySelector(`[data-seat-id="${playerId}"]`)
+        if (!seat) return null
+        rect = seat.getBoundingClientRect()
+        y = rect.top + rect.height / 2
+      }
+      return {
+        x: clamp(rect.left + rect.width / 2, 34, window.innerWidth - 34),
+        y: clamp(y, 40, window.innerHeight - 40),
+      }
+    }
+    const from = anchorOf(move.fromId)
+    const to = anchorOf(move.toId)
+    if (!from || !to) return
+
+    stopFlyTimers()
+    setFly({
+      key: move.id,
+      label: move.label,
+      category: move.category,
+      x0: from.x,
+      y0: from.y,
+      xm: (from.x + to.x) / 2,
+      ym: Math.max(Math.min(from.y, to.y) - 46, 22),
+      x1: to.x,
+      y1: to.y,
+    })
+    setCatchId(move.toId)
+    flyTimers.current.push(setTimeout(() => setCatchId(null), 760))
+    flyTimers.current.push(setTimeout(() => setFly((current) => (current?.key === move.id ? null : current)), 700))
+  }, [viewer.lastMove, you?.id])
+
+  useEffect(() => () => stopFlyTimers(), [])
+
+  // A rejected "I WON!" buzzes and shakes the hand that made the false call.
+  const latestReject = useMemo(() => {
+    const events = viewer.events || []
+    for (let index = events.length - 1; index >= 0; index -= 1) {
+      if (events[index].type === 'claim_rejected') return events[index]
+    }
+    return null
+  }, [viewer.events])
+
+  useEffect(() => {
+    const id = latestReject?.id ?? null
+    if (!rejectRef.current.primed) {
+      rejectRef.current = { id, primed: true }
+      return undefined
+    }
+    if (id === rejectRef.current.id) return undefined
+    rejectRef.current.id = id
+    if (!id) return undefined
+
+    playParchiSound('reject')
+    if (latestReject.name !== you?.name) return undefined
+    setShaking(true)
+    const timer = setTimeout(() => setShaking(false), 540)
+    return () => clearTimeout(timer)
+  }, [latestReject, you?.name])
 
   const bySeat = (seat) => viewer.players.find((player) => player.seat === seat) || null
   const right = you ? bySeat((you.seat + 1) % 4) : bySeat(1)
@@ -39,7 +183,12 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
       onNotice('info', 'You just received that chit — it is locked for this turn. Pass a different one.')
       return
     }
-    setSelectedId((current) => (current === chitId ? null : chitId))
+    const next = selectedId === chitId ? null : chitId
+    if (next) {
+      unlockParchiAudio()
+      playParchiSound('select')
+    }
+    setSelectedId(next)
   }
 
   let kicker
@@ -91,6 +240,8 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
     hint = 'You are watching this round from the rail. Ask the host for a seat at the next table.'
   }
 
+  const catchClass = (player) => (player && catchId === player.id ? 'parchi-pos-catch' : '')
+
   return (
     <section className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
       <div className="flex min-w-0 flex-col gap-4">
@@ -98,14 +249,14 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
           {banner}
         </p>
 
-        <div className="parchi-table glass rounded-3xl border border-white/10 p-4 sm:p-6">
-          <div className="parchi-pos parchi-pos-left">
+        <div ref={tableRef} className="parchi-table glass rounded-3xl border border-white/10 p-4 sm:p-6">
+          <div className={`parchi-pos parchi-pos-left ${catchClass(left)}`} data-seat-id={left?.id}>
             {left && <PlayerSeat player={left} isYou={you?.id === left.id} status={viewer.status} />}
           </div>
-          <div className="parchi-pos parchi-pos-top">
+          <div className={`parchi-pos parchi-pos-top ${catchClass(top)}`} data-seat-id={top?.id}>
             {top && <PlayerSeat player={top} isYou={you?.id === top.id} status={viewer.status} />}
           </div>
-          <div className="parchi-pos parchi-pos-right">
+          <div className={`parchi-pos parchi-pos-right ${catchClass(right)}`} data-seat-id={right?.id}>
             {right && <PlayerSeat player={right} isYou={you?.id === right.id} status={viewer.status} />}
           </div>
           <div className="parchi-pos parchi-pos-center">
@@ -124,14 +275,20 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
             )}
           </div>
           {!you && (
-            <div className="parchi-pos parchi-pos-bottom">
+            <div className={`parchi-pos parchi-pos-bottom ${catchClass(bottom)}`} data-seat-id={bottom?.id}>
               {bottom && <PlayerSeat player={bottom} isYou={false} status={viewer.status} />}
             </div>
           )}
         </div>
 
         {you ? (
-          <section className="glass rounded-3xl border border-white/10 p-4 sm:p-6" aria-label="Your hand">
+          <section
+            ref={handRef}
+            className={`glass rounded-3xl border border-white/10 p-4 sm:p-6 ${shaking ? 'parchi-hand-shake' : ''} ${
+              catchId === you.id ? 'parchi-hand-catch' : ''
+            }`}
+            aria-label="Your hand"
+          >
             <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="font-mono text-[10px] tracking-[0.2em] text-white/45">
@@ -140,14 +297,16 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
                 <h2 className="mt-1 font-display text-lg font-bold">
                   {finished
                     ? 'Round complete'
-                    : lockedId
-                      ? 'One chit just arrived — it is locked this turn'
-                      : isMyTurn
-                        ? 'Pick a chit to pass'
-                        : 'Keep an eye on your set'}
+                    : hasWinningHand
+                      ? 'Four of a kind — claim the win!'
+                      : lockedId
+                        ? 'One chit just arrived — it is locked this turn'
+                        : isMyTurn
+                          ? 'Pick a chit to pass'
+                          : 'Keep an eye on your set'}
                 </h2>
               </div>
-              {winningHand && !finished && <span className="parchi-ready-chip">FOUR OF A KIND — CALL IT!</span>}
+              {hasWinningHand && <span className="parchi-ready-chip">FOUR OF A KIND — CALL IT!</span>}
             </header>
 
             <div className="parchi-hand">
@@ -158,55 +317,61 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
                   locked={chit.id === lockedId}
                   selected={selected?.id === chit.id}
                   entering={chit.id === lockedId}
+                  winning={hasWinningHand && chit.category === winningCat}
+                  odd={hasWinningHand && chit.category !== winningCat}
                   onSelect={handleSelect}
                 />
               ))}
             </div>
 
-            {finished ? (
-              <div className="mt-5 flex flex-col gap-3 border-t border-white/10 pt-4 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-sm leading-relaxed text-white/50">{hint}</p>
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                  <button type="button" onClick={onShowResult} className="parchi-btn-ghost justify-center px-5 py-3">
-                    <Eye className="size-4" aria-hidden="true" /> VIEW RESULT
-                  </button>
-                  {isHost && (
-                    <button
-                      type="button"
-                      onClick={onRematch}
-                      disabled={pending === 'rematch'}
-                      className="parchi-btn-pass justify-center px-6 py-3"
-                    >
-                      <RotateCcw className="size-4" aria-hidden="true" />
-                      {pending === 'rematch' ? 'DEALING…' : 'PLAY AGAIN'}
-                    </button>
+            <div className="mt-5 border-t border-white/10 pt-4">
+              <p className="mb-3 text-sm leading-relaxed text-white/50 sm:hidden">{hint}</p>
+              <div className="parchi-actions">
+                <p className="hidden max-w-md text-sm leading-relaxed text-white/50 sm:block">{hint}</p>
+                <div className="parchi-actions-buttons">
+                  {finished ? (
+                    <>
+                      <button type="button" onClick={onShowResult} className="parchi-btn-ghost justify-center px-5 py-3.5 sm:py-3">
+                        <Eye className="size-4" aria-hidden="true" /> VIEW RESULT
+                      </button>
+                      {isHost && (
+                        <button
+                          type="button"
+                          onClick={onRematch}
+                          disabled={pending === 'rematch'}
+                          className="parchi-btn-pass justify-center px-6 py-3.5 sm:py-3"
+                        >
+                          <RotateCcw className="size-4" aria-hidden="true" />
+                          {pending === 'rematch' ? 'DEALING…' : 'PLAY AGAIN'}
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={onWin}
+                        disabled={pending === 'win' || introActive}
+                        className={`parchi-btn-won justify-center px-4 py-3.5 sm:px-5 sm:py-3 ${
+                          hasWinningHand ? 'parchi-btn-won-armed' : ''
+                        }`}
+                      >
+                        <Trophy className="size-4" aria-hidden="true" />
+                        {pending === 'win' ? 'CHECKING…' : 'I WON!'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => selected && onPass(selected.id)}
+                        disabled={!isMyTurn || !selected || pending === 'pass' || introActive}
+                        className="parchi-btn-pass justify-center px-4 py-3.5 sm:px-6 sm:py-3"
+                      >
+                        {pending === 'pass' ? 'PASSING…' : 'PASS CHIT →'}
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
-            ) : (
-              <div className="mt-5 flex flex-col gap-3 border-t border-white/10 pt-4 sm:flex-row sm:items-center sm:justify-between">
-                <p className="max-w-md text-sm leading-relaxed text-white/50">{hint}</p>
-                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                  <button
-                    type="button"
-                    onClick={onWin}
-                    disabled={pending === 'win'}
-                    className={`parchi-btn-won justify-center px-5 py-3 ${winningHand ? 'parchi-btn-won-armed' : ''}`}
-                  >
-                    <Trophy className="size-4" aria-hidden="true" />
-                    {pending === 'win' ? 'CHECKING…' : 'I WON!'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => selected && onPass(selected.id)}
-                    disabled={!isMyTurn || !selected || pending === 'pass'}
-                    className="parchi-btn-pass justify-center px-6 py-3"
-                  >
-                    {pending === 'pass' ? 'PASSING…' : 'PASS CHIT →'}
-                  </button>
-                </div>
-              </div>
-            )}
+            </div>
           </section>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-4">
@@ -222,6 +387,41 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
         <ActivityFeed events={viewer.events} />
         <RulesCard />
       </aside>
+
+      <div className="parchi-fx-layer" aria-hidden="true">
+        {fly && (
+          <div
+            key={fly.key}
+            className={`parchi-fly ${CHIT_CATEGORY_CLASSES[fly.category] || CHIT_CATEGORY_CLASSES[0]}`}
+            style={{
+              '--fx-x0': `${fly.x0}px`,
+              '--fx-y0': `${fly.y0}px`,
+              '--fx-xm': `${fly.xm}px`,
+              '--fx-ym': `${fly.ym}px`,
+              '--fx-x1': `${fly.x1}px`,
+              '--fx-y1': `${fly.y1}px`,
+            }}
+          >
+            <span>{fly.label}</span>
+          </div>
+        )}
+      </div>
+
+      {intro && (
+        <DealIntro
+          key={intro.key}
+          round={viewer.round}
+          themeName={viewer.theme?.name}
+          players={viewer.players}
+          youSeat={you?.seat ?? null}
+          yourTurn={Boolean(you?.canPass)}
+          rightName={right?.name || ''}
+          onDone={() => {
+            setIntro(null)
+            if (you?.canPass) setTimeout(() => playParchiSound('turn'), 120)
+          }}
+        />
+      )}
     </section>
   )
 }

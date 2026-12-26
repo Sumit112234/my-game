@@ -3,9 +3,10 @@
 import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import useSWR from 'swr'
-import { ArrowLeft, Check, Copy, Loader2, RefreshCw, TriangleAlert } from 'lucide-react'
+import { ArrowLeft, Check, Copy, Loader2, RefreshCw, TriangleAlert, Volume2, VolumeX } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { loadIdentity, parchiRequest, readRoomState, savePlayerName, writeRoomState } from '@/lib/parchi/client'
+import { isParchiSoundOn, playParchiSound, setParchiSoundOn, unlockParchiAudio } from '@/lib/parchi/sound'
 import WaitingRoom from './waiting-room'
 import TableView from './table-view'
 import JoinPanel from './join-panel'
@@ -18,6 +19,7 @@ export default function ParchiRoom({ roomId }) {
   const [copied, setCopied] = useState(null)
   const [dismissedRound, setDismissedRound] = useState(null)
   const [onlineIds, setOnlineIds] = useState(null)
+  const [soundOn, setSoundOn] = useState(true)
   const noticeTimer = useRef(null)
   const copyTimer = useRef(null)
   const channelRef = useRef(null)
@@ -28,6 +30,18 @@ export default function ParchiRoom({ roomId }) {
 
   useEffect(() => {
     setIdentity(loadIdentity())
+    setSoundOn(isParchiSoundOn())
+  }, [])
+
+  // Browsers only allow audio after a gesture, so the first tap or key press unlocks it.
+  useEffect(() => {
+    const unlock = () => unlockParchiAudio()
+    window.addEventListener('pointerdown', unlock, { passive: true })
+    window.addEventListener('keydown', unlock)
+    return () => {
+      window.removeEventListener('pointerdown', unlock)
+      window.removeEventListener('keydown', unlock)
+    }
   }, [])
 
   const resolveStateWaiters = useCallback(() => {
@@ -177,6 +191,7 @@ export default function ParchiRoom({ roomId }) {
   const act = useCallback(
     async (action, payload = {}) => {
       if (!identity) return { ok: false, data: { ok: false, message: 'Your session is still loading. Try again.' } }
+      unlockParchiAudio()
       setPending(action)
       const result = await parchiRequest(`/api/parchi/rooms/${roomId}/${action}`, {
         method: 'POST',
@@ -271,6 +286,12 @@ export default function ParchiRoom({ roomId }) {
     else setDismissedRound(null)
   }
 
+  function handleToggleSound() {
+    const next = setParchiSoundOn(!soundOn)
+    setSoundOn(next)
+    if (next) playParchiSound('turn')
+  }
+
   const header = (
     <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
       <Link href="/parchi" className="inline-flex items-center gap-2 font-mono text-xs tracking-widest text-white/45 transition-colors hover:text-neon-pink">
@@ -295,6 +316,16 @@ export default function ParchiRoom({ roomId }) {
             ROUND {viewer.round} · {viewer.status === 'finished' ? 'FINISHED' : 'LIVE'}
           </span>
         )}
+        <button
+          type="button"
+          onClick={handleToggleSound}
+          className="parchi-icon-btn"
+          aria-pressed={soundOn}
+          aria-label={soundOn ? 'Turn game sounds off' : 'Turn game sounds on'}
+          title={soundOn ? 'Sounds on' : 'Sounds off'}
+        >
+          {soundOn ? <Volume2 className="size-4" aria-hidden="true" /> : <VolumeX className="size-4" aria-hidden="true" />}
+        </button>
       </div>
     </header>
   )
@@ -386,7 +417,7 @@ export default function ParchiRoom({ roomId }) {
   }
 
   return (
-    <main className="parchi-room min-h-screen px-4 py-5 text-white sm:px-8 sm:py-8">
+    <main className="parchi-room min-h-dvh px-4 py-5 text-white sm:px-8 sm:py-8">
       <div className="hub-grid pointer-events-none absolute inset-0" aria-hidden="true" />
       <div className="relative mx-auto max-w-6xl">
         {header}
