@@ -10,7 +10,7 @@ const inter = Inter({ subsets: ["latin"] })
 
 export const metadata = {
   title: "GameHub — Multiplayer Arena",
-  description: "Choose your next match: multiplayer Snake.io or real-time Chess Master.",
+  description: "Choose your next match: multiplayer Snake.io, real-time Chess Master, or the four-player party game 16 Parchi.",
   generator: 'Sumit'
 }
 

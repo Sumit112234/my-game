@@ -22,6 +22,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# 16 Parchi local room store
+.parchi-data/
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts
