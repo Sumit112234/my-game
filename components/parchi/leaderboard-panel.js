@@ -3,9 +3,9 @@
 import { useEffect, useState } from 'react'
 import useSWR from 'swr'
 import { Crown, Trophy } from 'lucide-react'
-import { loadIdentity, SEAT_COLORS } from '@/lib/parchi/client'
+import { loadIdentity, parchiRequest, readSharedState, SEAT_COLORS } from '@/lib/parchi/client'
 
-const fetcher = (url) => fetch(url).then((response) => response.json())
+const fetcher = (url) => parchiRequest(url, { state: readSharedState() }).then((result) => result.data)
 
 function formatLastPlayed(timestamp) {
   if (!timestamp) return null

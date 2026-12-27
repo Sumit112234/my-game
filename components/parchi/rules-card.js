@@ -5,7 +5,7 @@ import { ScrollText } from 'lucide-react'
 const RULES = [
   'On your turn, pass one chit to the next player — the seat on your right.',
   'The chit you just received is locked: you must pass a different one.',
-  'Hold four chits of the same category to claim a win.',
+  'Hold four chits of the same category to win — the extra chit in a five-chit hand does not break the set.',
   'Press I WON! any time you hold a matching four. A valid claim ends the round and scores +10 points.',
 ]
 

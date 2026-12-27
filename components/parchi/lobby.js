@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 import { ArrowLeft, KeyRound, Layers3, Plus, Sparkles } from 'lucide-react'
-import { loadIdentity, parchiRequest, savePlayerName } from '@/lib/parchi/client'
+import { loadIdentity, parchiRequest, requestRoomState, savePlayerName, writeRoomState } from '@/lib/parchi/client'
 import LeaderboardPanel from './leaderboard-panel'
 
 export default function ParchiLobby() {
@@ -39,6 +39,7 @@ export default function ParchiLobby() {
       return
     }
     savePlayerName(trimmed)
+    writeRoomState(result.data.roomId, result.data.viewer?.version ?? 0, result.data.state)
     router.push(`/parchi/${result.data.roomId}`)
   }
 
@@ -56,9 +57,12 @@ export default function ParchiLobby() {
     const identity = loadIdentity()
     setBusy('join')
     setError('')
+    // Pull the sealed room snapshot from the players already at the table before joining.
+    await requestRoomState(code)
     const result = await parchiRequest(`/api/parchi/rooms/${code}/join`, {
       method: 'POST',
       body: { name: trimmed, playerId: identity.playerId, token: identity.token },
+      roomId: code,
     })
     setBusy(null)
     if (!result.ok) {

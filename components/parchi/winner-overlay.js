@@ -3,7 +3,8 @@
 import Link from 'next/link'
 import { useEffect, useRef } from 'react'
 import { RotateCcw, Trophy } from 'lucide-react'
-import { CATEGORY_COLORS } from '@/lib/parchi/client'
+import { CATEGORY_COLORS, CHIT_CATEGORY_CLASSES, WIN_CHIT_COUNT, categoryLetter } from '@/lib/parchi/client'
+import { playParchiSound, unlockParchiAudio } from '@/lib/parchi/sound'
 
 const CONFETTI = Array.from({ length: 28 }, (_, index) => ({
   left: `${(index * 37 + 11) % 100}%`,
@@ -13,8 +14,22 @@ const CONFETTI = Array.from({ length: 28 }, (_, index) => ({
   tilt: `${(index * 53) % 360}deg`,
 }))
 
+const WINNING_CHITS = Array.from({ length: WIN_CHIT_COUNT }, (_, index) => ({
+  lift: ['0px', '-8px', '-8px', '0px'][index],
+  tilt: ['-5deg', '-1deg', '2deg', '6deg'][index],
+}))
+
 export default function WinnerOverlay({ winner, you, theme, round, hostName, isHost, pending, onRematch, onDismiss }) {
   const primaryButtonRef = useRef(null)
+
+  // Fanfare plays once when the overlay opens.
+  useEffect(() => {
+    unlockParchiAudio()
+    playParchiSound('win')
+    try {
+      navigator.vibrate?.([60, 60, 120])
+    } catch {}
+  }, [])
 
   useEffect(() => {
     primaryButtonRef.current?.focus()
@@ -26,6 +41,7 @@ export default function WinnerOverlay({ winner, you, theme, round, hostName, isH
   }, [onDismiss])
 
   const youWon = you && winner && you.id === winner.id
+  const winningCategory = winner?.category ?? 0
 
   return (
     <div className="parchi-overlay" role="dialog" aria-modal="true" aria-labelledby="parchi-winner-title">
@@ -57,9 +73,23 @@ export default function WinnerOverlay({ winner, you, theme, round, hostName, isH
         <p className="mt-2 font-display text-sm font-bold uppercase tracking-[0.22em] text-white/60">
           {youWon ? 'You take the round' : 'Takes the round'}
         </p>
+
+        <div className="parchi-win-chits" aria-hidden="true">
+          {WINNING_CHITS.map((slot, index) => (
+            <span
+              key={index}
+              className={`parchi-win-chit ${CHIT_CATEGORY_CLASSES[winningCategory] || CHIT_CATEGORY_CLASSES[0]}`}
+              style={{ '--lift': slot.lift, '--tilt': slot.tilt, animationDelay: `${0.35 + index * 0.1}s` }}
+            >
+              <small>CAT {categoryLetter(winningCategory)}</small>
+              <strong>{winner?.label}</strong>
+            </span>
+          ))}
+        </div>
+
         <p className="mx-auto mt-5 max-w-sm text-base leading-relaxed text-white/60">
-          {youWon ? 'You held all four ' : 'All four '}
-          <span style={{ color: CATEGORY_COLORS[winner?.category ?? 0] }} className="font-semibold">
+          {youWon ? 'You held four ' : 'All four '}
+          <span style={{ color: CATEGORY_COLORS[winningCategory] }} className="font-semibold">
             {winner?.label}
           </span>
           {youWon ? ' chits. +10 points on the leaderboard.' : ' chits collected. +10 points on the leaderboard.'}

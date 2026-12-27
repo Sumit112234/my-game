@@ -116,9 +116,22 @@ check('receiver chit locked', p2View.you.lockedChitId === passBody.chitId)
 const lockedAttempt = await post(`/api/parchi/rooms/${roomId}/pass`, { ...ids[1], chitId: passBody.chitId, version: p2View.version })
 check('locked chit cannot be passed', lockedAttempt.status === 422 && lockedAttempt.body.code === 'CHIT_LOCKED')
 
-const badClaim = await post(`/api/parchi/rooms/${roomId}/win`, ids[1])
-check('invalid win claim rejected', badClaim.status === 422 && badClaim.body.code === 'INVALID_CLAIM', JSON.stringify(badClaim).slice(0, 300))
-check('game still active after invalid claim', badClaim.body.viewer.status === 'active')
+const fourOfAKind = (hand) => {
+  const counts = {}
+  for (const chit of hand) counts[chit.category] = (counts[chit.category] || 0) + 1
+  return Object.values(counts).some((count) => count >= 4)
+}
+// A five-chit hand can already contain four of a kind, so only assert the rejection when it does not.
+let earlyWinner = null
+if (!fourOfAKind(p2View.you.hand)) {
+  const badClaim = await post(`/api/parchi/rooms/${roomId}/win`, ids[1])
+  check('invalid win claim rejected', badClaim.status === 422 && badClaim.body.code === 'INVALID_CLAIM', JSON.stringify(badClaim).slice(0, 300))
+  check('game still active after invalid claim', badClaim.body.viewer.status === 'active')
+} else {
+  const goodClaim = await post(`/api/parchi/rooms/${roomId}/win`, ids[1])
+  check('five-chit hand with four of a kind wins', goodClaim.status === 200 && goodClaim.body.viewer.status === 'finished', JSON.stringify(goodClaim).slice(0, 300))
+  earlyWinner = goodClaim.body.viewer || null
+}
 
 // 8. Finish the round by funnelling one category toward a target player
 const creds = Object.fromEntries(ids.map((id) => [id.playerId, id]))
@@ -137,15 +150,15 @@ for (const view of initialViews) {
 }
 console.log('preferred categories', JSON.stringify(initialViews.map((view) => [view.you.name, preferred[view.you.id]])))
 
-let finished = false
-let lastViewer = null
+let finished = Boolean(earlyWinner)
+let lastViewer = earlyWinner
 for (let step = 0; step < 600 && !finished; step += 1) {
   for (const id of ids) {
     const view = await refresh(id)
     lastViewer = view
     if (view.status === 'finished') { finished = true; break }
     const hand = view.you.hand
-    if (hand.length === 4 && hand.every((chit) => chit.category === hand[0].category)) {
+    if (fourOfAKind(hand)) {
       const claimRes = await post(`/api/parchi/rooms/${roomId}/win`, id)
       check('valid win claim accepted', claimRes.status === 200 && claimRes.body.viewer.status === 'finished', JSON.stringify(claimRes).slice(0, 300))
       if (claimRes.status === 200) {
