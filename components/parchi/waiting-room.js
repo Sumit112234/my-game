@@ -13,23 +13,23 @@ export default function WaitingRoom({ viewer, you, isHost, pending, copied, onCo
 
   return (
     <section className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
-      <div className="glass rounded-2xl border border-neon-pink/25 p-5 sm:p-7">
+      <div className="glass rounded-2xl border border-accent/25 p-5 sm:p-7">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="font-mono text-[10px] tracking-[0.22em] text-neon-pink/80">WAITING ROOM</p>
+            <p className="font-mono text-[10px] tracking-[0.22em] text-accent/80">WAITING ROOM</p>
             <h1 className="mt-2 text-balance font-display text-2xl font-black tracking-tight sm:text-3xl">
               {ready ? 'All four seats are full' : 'Seats are filling up'}
             </h1>
-            <p className="mt-2 max-w-md text-sm leading-relaxed text-white/50">
+            <p className="mt-2 max-w-md text-sm leading-relaxed text-ink/50">
               {ready
                 ? isHost
-                  ? 'Pick the theme, then start the round. You pass first.'
+                  ? 'Pick the theme, then deal the chits. A random seat passes first.'
                   : `Waiting for ${hostName} to start the round.`
                 : `${filled} of ${viewer.maxPlayers} players seated. Share the room code with three friends to fill the table.`}
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <span className="rounded-xl border border-white/10 bg-black/25 px-3 py-2 font-display text-lg font-black tracking-[0.24em] text-white">
+            <span className="rounded-xl border border-ink/10 bg-ink/5 px-3 py-2 font-display text-lg font-black tracking-[0.24em] text-ink">
               {viewer.roomId}
             </span>
             <button
@@ -74,14 +74,14 @@ export default function WaitingRoom({ viewer, you, isHost, pending, copied, onCo
           )}
         </div>
 
-        <div className="mt-6 flex flex-col gap-3 border-t border-white/10 pt-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="mt-6 flex flex-col gap-3 border-t border-ink/10 pt-5 sm:flex-row sm:items-center sm:justify-between">
           <div className="min-w-0">
             {isHost ? (
-              <p className="text-sm leading-relaxed text-white/50">
+              <p className="text-sm leading-relaxed text-ink/50">
                 {ready ? 'Everyone is here. Deal the chits when you are ready.' : `Invite ${viewer.maxPlayers - filled} more ${viewer.maxPlayers - filled === 1 ? 'player' : 'players'} to unlock the deal.`}
               </p>
             ) : (
-              <p className="text-sm leading-relaxed text-white/50" role="status">
+              <p className="text-sm leading-relaxed text-ink/50" role="status">
                 {ready ? `Waiting for ${hostName} to start the round…` : `${hostName} is hosting. The round unlocks at four players.`}
               </p>
             )}

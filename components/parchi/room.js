@@ -11,6 +11,7 @@ import WaitingRoom from './waiting-room'
 import TableView from './table-view'
 import JoinPanel from './join-panel'
 import WinnerOverlay from './winner-overlay'
+import ThemeToggle from './theme-toggle'
 
 export default function ParchiRoom({ roomId }) {
   const [identity, setIdentity] = useState(null)
@@ -294,12 +295,12 @@ export default function ParchiRoom({ roomId }) {
 
   const header = (
     <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
-      <Link href="/parchi" className="inline-flex items-center gap-2 font-mono text-xs tracking-widest text-white/45 transition-colors hover:text-neon-pink">
+      <Link href="/parchi" className="inline-flex items-center gap-2 font-mono text-xs tracking-widest text-ink/45 transition-colors hover:text-accent">
         <ArrowLeft className="size-4" aria-hidden="true" /> PARCHI LOBBY
       </Link>
       <div className="flex items-center gap-2">
-        <span className="font-mono text-[10px] tracking-[0.2em] text-white/40">ROOM</span>
-        <span className="font-display text-lg font-black tracking-[0.2em] text-neon-pink">{roomId}</span>
+        <span className="font-mono text-[10px] tracking-[0.2em] text-ink/40">ROOM</span>
+        <span className="font-display text-lg font-black tracking-[0.2em] text-accent">{roomId}</span>
         <button
           type="button"
           onClick={() => handleCopy('code')}
@@ -316,6 +317,7 @@ export default function ParchiRoom({ roomId }) {
             ROUND {viewer.round} · {viewer.status === 'finished' ? 'FINISHED' : 'LIVE'}
           </span>
         )}
+        <ThemeToggle />
         <button
           type="button"
           onClick={handleToggleSound}
@@ -333,20 +335,20 @@ export default function ParchiRoom({ roomId }) {
   let body
   if (!identity || (!data && !fatal)) {
     body = (
-      <div className="glass mx-auto mt-16 flex max-w-md flex-col items-center gap-4 rounded-2xl border border-white/10 px-6 py-12 text-center" role="status" aria-live="polite">
-        <Loader2 className="size-7 animate-spin text-neon-pink" aria-hidden="true" />
+      <div className="glass mx-auto mt-16 flex max-w-md flex-col items-center gap-4 rounded-2xl border border-ink/10 px-6 py-12 text-center" role="status" aria-live="polite">
+        <Loader2 className="size-7 animate-spin text-accent" aria-hidden="true" />
         <p className="font-display text-lg font-bold">Setting the table…</p>
-        <p className="font-mono text-[10px] tracking-[0.18em] text-white/40">ROOM {roomId}</p>
+        <p className="font-mono text-[10px] tracking-[0.18em] text-ink/40">ROOM {roomId}</p>
       </div>
     )
   } else if (fatal) {
     body = (
       <div className="lobby-panel mx-auto mt-12 max-w-md rounded-2xl border p-8 text-center">
-        <span className="mx-auto grid size-14 place-items-center rounded-2xl border border-rose-400/30 bg-rose-400/10 text-rose-300">
+        <span className="mx-auto grid size-14 place-items-center rounded-2xl border border-danger/35 bg-danger/10 text-danger">
           <TriangleAlert className="size-7" aria-hidden="true" />
         </span>
         <h1 className="mt-5 font-display text-2xl font-black">Table not found</h1>
-        <p className="mt-2 text-sm leading-relaxed text-white/55" role="alert">
+        <p className="mt-2 text-sm leading-relaxed text-ink/55" role="alert">
           {fatal.message || 'That room is unavailable right now.'}
         </p>
         <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:justify-center">
@@ -417,7 +419,7 @@ export default function ParchiRoom({ roomId }) {
   }
 
   return (
-    <main className="parchi-room min-h-dvh px-4 py-5 text-white sm:px-8 sm:py-8">
+    <main className="parchi-room min-h-dvh px-4 py-5 text-ink sm:px-8 sm:py-8">
       <div className="hub-grid pointer-events-none absolute inset-0" aria-hidden="true" />
       <div className="relative mx-auto max-w-6xl">
         {header}

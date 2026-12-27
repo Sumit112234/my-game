@@ -23,18 +23,18 @@ export default function JoinPanel({ viewer, defaultName, pending, onJoin }) {
   return (
     <section className="mx-auto max-w-lg">
       <form onSubmit={submit} className="lobby-panel rounded-2xl border p-6 sm:p-8" aria-labelledby="parchi-join-title">
-        <span className="grid size-12 place-items-center rounded-xl bg-neon-pink/10 text-neon-pink">
+        <span className="grid size-12 place-items-center rounded-xl bg-accent/10 text-accent">
           <UserPlus className="size-6" aria-hidden="true" />
         </span>
         <h1 id="parchi-join-title" className="mt-5 font-display text-2xl font-black">
           Take seat {seatNumber}
         </h1>
-        <p className="mt-2 text-sm leading-relaxed text-white/50">
+        <p className="mt-2 text-sm leading-relaxed text-ink/50">
           {viewer.players.length} of {viewer.maxPlayers} seats taken. Enter your name to join room{' '}
-          <span className="font-mono tracking-[0.16em] text-neon-pink">{viewer.roomId}</span>.
+          <span className="font-mono tracking-[0.16em] text-accent">{viewer.roomId}</span>.
         </p>
 
-        <label htmlFor="parchi-join-name" className="mb-2 mt-6 block font-mono text-[10px] tracking-[0.18em] text-white/55">
+        <label htmlFor="parchi-join-name" className="mb-2 mt-6 block font-mono text-[10px] tracking-[0.18em] text-ink/55">
           YOUR PLAYER NAME
         </label>
         <input
@@ -51,7 +51,7 @@ export default function JoinPanel({ viewer, defaultName, pending, onJoin }) {
           <UserPlus className="size-4" aria-hidden="true" />
           {pending === 'join' ? 'TAKING YOUR SEAT…' : `TAKE SEAT ${seatNumber}`}
         </button>
-        <p className="mt-3 font-mono text-[10px] tracking-[0.14em] text-white/35">
+        <p className="mt-3 font-mono text-[10px] tracking-[0.14em] text-ink/35">
           {openSeats} OPEN {openSeats === 1 ? 'SEAT' : 'SEATS'} · THE ROUND STARTS ONCE ALL FOUR ARE IN
         </p>
       </form>

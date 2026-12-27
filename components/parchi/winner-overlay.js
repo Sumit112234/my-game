@@ -3,7 +3,7 @@
 import Link from 'next/link'
 import { useEffect, useRef } from 'react'
 import { RotateCcw, Trophy } from 'lucide-react'
-import { CATEGORY_COLORS, CHIT_CATEGORY_CLASSES, WIN_CHIT_COUNT, categoryLetter } from '@/lib/parchi/client'
+import { CATEGORY_COLORS, CHIT_CATEGORY_CLASSES, WIN_CHIT_COUNT, categoryPoints } from '@/lib/parchi/client'
 import { playParchiSound, unlockParchiAudio } from '@/lib/parchi/sound'
 
 const CONFETTI = Array.from({ length: 28 }, (_, index) => ({
@@ -42,6 +42,7 @@ export default function WinnerOverlay({ winner, you, theme, round, hostName, isH
 
   const youWon = you && winner && you.id === winner.id
   const winningCategory = winner?.category ?? 0
+  const points = winner?.points ?? categoryPoints(winningCategory)
 
   return (
     <div className="parchi-overlay" role="dialog" aria-modal="true" aria-labelledby="parchi-winner-title">
@@ -64,13 +65,13 @@ export default function WinnerOverlay({ winner, you, theme, round, hostName, isH
         <span className="parchi-winner-icon" aria-hidden="true">
           <Trophy className="size-8" />
         </span>
-        <p className="mt-5 font-mono text-[10px] tracking-[0.24em] text-white/45">
+        <p className="mt-5 font-mono text-[10px] tracking-[0.24em] text-ink/45">
           ROUND {round} · {theme?.name?.toUpperCase()}
         </p>
         <h2 id="parchi-winner-title" className="mt-3 font-display text-4xl font-black tracking-tight sm:text-5xl">
           <span className={youWon ? 'parchi-winner-you' : 'parchi-winner-name'}>{winner?.name}</span>
         </h2>
-        <p className="mt-2 font-display text-sm font-bold uppercase tracking-[0.22em] text-white/60">
+        <p className="mt-2 font-display text-sm font-bold uppercase tracking-[0.22em] text-ink/60">
           {youWon ? 'You take the round' : 'Takes the round'}
         </p>
 
@@ -81,18 +82,21 @@ export default function WinnerOverlay({ winner, you, theme, round, hostName, isH
               className={`parchi-win-chit ${CHIT_CATEGORY_CLASSES[winningCategory] || CHIT_CATEGORY_CLASSES[0]}`}
               style={{ '--lift': slot.lift, '--tilt': slot.tilt, animationDelay: `${0.35 + index * 0.1}s` }}
             >
-              <small>CAT {categoryLetter(winningCategory)}</small>
+              <small>{points} PTS</small>
               <strong>{winner?.label}</strong>
             </span>
           ))}
         </div>
 
-        <p className="mx-auto mt-5 max-w-sm text-base leading-relaxed text-white/60">
+        <p className="mx-auto mt-5 max-w-sm text-base leading-relaxed text-ink/60">
           {youWon ? 'You held four ' : 'All four '}
           <span style={{ color: CATEGORY_COLORS[winningCategory] }} className="font-semibold">
             {winner?.label}
           </span>
-          {youWon ? ' chits. +10 points on the leaderboard.' : ' chits collected. +10 points on the leaderboard.'}
+          {` chits — +${points} points added to your ${youWon ? '' : 'winner’s '}leaderboard score.`}
+        </p>
+        <p className="mx-auto mt-2 max-w-sm font-mono text-[10px] tracking-[0.14em] text-ink/40">
+          {String(winner?.name || 'THE WINNER').toUpperCase()} PASSES THE FIRST CHIT NEXT ROUND
         </p>
 
         <div className="mt-8 flex flex-col items-stretch gap-3 sm:flex-row sm:justify-center">
@@ -121,7 +125,7 @@ export default function WinnerOverlay({ winner, you, theme, round, hostName, isH
           </Link>
         </div>
         {!isHost && (
-          <p className="mt-4 font-mono text-[10px] tracking-[0.14em] text-white/35">
+          <p className="mt-4 font-mono text-[10px] tracking-[0.14em] text-ink/35">
             WAITING FOR {String(hostName || 'THE HOST').toUpperCase()} TO DEAL THE NEXT ROUND
           </p>
         )}

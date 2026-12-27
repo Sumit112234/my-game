@@ -63,28 +63,30 @@ check('host starts the game on instance A', started.status === 200 && started.bo
 state = started.body.state
 check('sealed state stays small during play', typeof state === 'string' && state.length < 6000, `len=${state?.length}`)
 
-const p1View = await call(B, `/api/parchi/rooms/${roomId}?playerId=${ids[0].playerId}&token=${ids[0].token}`, { state })
+const openerSeat = started.body.viewer?.turn?.seat
+const opener = ids[openerSeat]
+const p1View = await call(B, `/api/parchi/rooms/${roomId}?playerId=${opener.playerId}&token=${opener.token}`, { state })
 const p1Hand = p1View.body.viewer?.you?.hand || []
-check('player 1 sees own four chits on instance B', p1View.status === 200 && p1Hand.length === 4, JSON.stringify(p1View).slice(0, 160))
+check('opener sees own four chits on instance B', p1View.status === 200 && p1Hand.length === 4, JSON.stringify(p1View).slice(0, 160))
 check('viewer response leaks no tokens or full hands', !JSON.stringify(p1View.body).includes(ids[1].token) && !JSON.stringify(p1View.body).includes('"hands"'))
 
 const chitId = p1Hand.find((chit) => chit.id !== p1View.body.viewer.you.lockedChitId)?.id
 const passed = await call(B, `/api/parchi/rooms/${roomId}/pass`, {
   method: 'POST',
-  body: { ...ids[0], chitId, version: p1View.body.viewer.version },
+  body: { ...opener, chitId, version: p1View.body.viewer.version },
   state,
 })
-check('host passes a chit on instance B', passed.status === 200 && passed.body.viewer?.version === p1View.body.viewer.version + 1, JSON.stringify(passed).slice(0, 160))
+check('opener passes a chit on instance B', passed.status === 200 && passed.body.viewer?.version === p1View.body.viewer.version + 1, JSON.stringify(passed).slice(0, 160))
 state = passed.body.state
 
 // Instance A only knows version 5 so far. Once the browser relays version 6 to it, A must not
 // fall back to the older snapshot it was holding, and a replayed pass must be refused.
-const relayedToA = await call(A, `/api/parchi/rooms/${roomId}?playerId=${ids[0].playerId}&token=${ids[0].token}`, { state })
+const relayedToA = await call(A, `/api/parchi/rooms/${roomId}?playerId=${opener.playerId}&token=${opener.token}`, { state })
 check('instance A adopts the newer relayed state', relayedToA.status === 200 && relayedToA.body.viewer?.version === passed.body.viewer.version, JSON.stringify(relayedToA).slice(0, 160))
 
 const replay = await call(A, `/api/parchi/rooms/${roomId}/pass`, {
   method: 'POST',
-  body: { ...ids[0], chitId, version: p1View.body.viewer.version },
+  body: { ...opener, chitId, version: p1View.body.viewer.version },
   state: started.body.state,
 })
 check(
