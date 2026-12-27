@@ -63,9 +63,20 @@ check('host sets theme', goodTheme.status === 200 && goodTheme.body.viewer.theme
 const started = await post(`/api/parchi/rooms/${roomId}/start`, ids[0])
 check('start game', started.status === 200 && started.body.viewer.status === 'active', JSON.stringify(started).slice(0, 300))
 const v0 = started.body.viewer
-check('turn starts with host', v0.turn && v0.turn.playerId === ids[0].playerId)
+const openerSeat = v0.turn?.seat
+check(
+  'opening seat is one of the four players',
+  Number.isInteger(openerSeat) && openerSeat >= 0 && openerSeat < 4 && v0.turn.playerId === ids[openerSeat].playerId,
+  JSON.stringify(v0.turn),
+)
 check('no locks at start', v0.you.lockedChitId === null)
 check('host hand has 4 chits', v0.you.hand.length === 4)
+check('theme lists category points 100-400', JSON.stringify(v0.theme.points) === JSON.stringify([100, 200, 300, 400]), JSON.stringify(v0.theme.points))
+check(
+  'each hand chit carries its category points',
+  v0.you.hand.every((chit) => chit.points === v0.theme.points[chit.category]),
+  JSON.stringify(v0.you.hand),
+)
 
 // 6. Privacy
 const views = await Promise.all(ids.map((id) => get(`/api/parchi/rooms/${roomId}?playerId=${id.playerId}&token=${id.token}`)))
@@ -88,32 +99,40 @@ check('spectator gets no hand', spectator.body.viewer.you === null && spectator.
 const missing = await get('/api/parchi/rooms/ZZZZZZ')
 check('unknown room 404', missing.status === 404 && missing.body.code === 'ROOM_NOT_FOUND')
 
-// 7. Turn enforcement + stale + lock rule
+// 7. Turn enforcement + stale + lock rule (the opening seat is random each round)
 const hands = views.map((v) => v.body.viewer.you.hand)
 const versions = views.map((v) => v.body.viewer.version)
-const outOfTurn = await post(`/api/parchi/rooms/${roomId}/pass`, { ...ids[1], chitId: hands[1][0].id, version: versions[1] })
+const opener = ids[openerSeat]
+const nextSeat = (openerSeat + 1) % 4
+const bystanderIndex = [0, 1, 2, 3].find((index) => index !== openerSeat && index !== nextSeat)
+const bystander = ids[bystanderIndex]
+const outOfTurn = await post(`/api/parchi/rooms/${roomId}/pass`, {
+  ...bystander,
+  chitId: hands[bystanderIndex][0].id,
+  version: versions[bystanderIndex],
+})
 check('out-of-turn pass rejected', outOfTurn.status === 409 && outOfTurn.body.code === 'NOT_YOUR_TURN', JSON.stringify(outOfTurn))
 
-const stale = await post(`/api/parchi/rooms/${roomId}/pass`, { ...ids[0], chitId: hands[0][0].id, version: versions[0] - 1 })
+const stale = await post(`/api/parchi/rooms/${roomId}/pass`, { ...opener, chitId: hands[openerSeat][0].id, version: versions[openerSeat] - 1 })
 check('stale version rejected', stale.status === 409 && stale.body.code === 'STALE_STATE')
 
-const notMine = await post(`/api/parchi/rooms/${roomId}/pass`, { ...ids[0], chitId: hands[1][0].id, version: versions[0] })
+const notMine = await post(`/api/parchi/rooms/${roomId}/pass`, { ...opener, chitId: hands[nextSeat][0].id, version: versions[openerSeat] })
 check('cannot pass chit not in hand', notMine.status === 422 && notMine.body.code === 'CHIT_NOT_IN_HAND')
 
-const passBody = { ...ids[0], chitId: hands[0][0].id, version: versions[0] }
+const passBody = { ...opener, chitId: hands[openerSeat][0].id, version: versions[openerSeat] }
 const [c1, c2] = await Promise.all([post(`/api/parchi/rooms/${roomId}/pass`, passBody), post(`/api/parchi/rooms/${roomId}/pass`, passBody)])
 const successes = [c1, c2].filter((r) => r.status === 200).length
 check('concurrent duplicate pass applied once', successes === 1, `c1=${c1.status} ${c1.body.code} c2=${c2.status} ${c2.body.code}`)
 const passWinner = c1.status === 200 ? c1 : c2
 const afterPass = passWinner.body.viewer
-check('version incremented by 1', afterPass.version === versions[0] + 1, `v=${afterPass.version} was ${versions[0]}`)
-check('turn moved to player 2', afterPass.turn.playerId === ids[1].playerId)
+check('version incremented by 1', afterPass.version === versions[openerSeat] + 1, `v=${afterPass.version} was ${versions[openerSeat]}`)
+check('turn moved to the next seat', afterPass.turn.playerId === ids[nextSeat].playerId, JSON.stringify(afterPass.turn))
 check('passer hand now 3 chits', afterPass.you.hand.length === 3)
 
-const p2View = (await get(`/api/parchi/rooms/${roomId}?playerId=${ids[1].playerId}&token=${ids[1].token}`)).body.viewer
-check('receiver has 5 chits', p2View.you.hand.length === 5, `got ${p2View.you.hand.length}`)
-check('receiver chit locked', p2View.you.lockedChitId === passBody.chitId)
-const lockedAttempt = await post(`/api/parchi/rooms/${roomId}/pass`, { ...ids[1], chitId: passBody.chitId, version: p2View.version })
+const receiverView = (await get(`/api/parchi/rooms/${roomId}?playerId=${ids[nextSeat].playerId}&token=${ids[nextSeat].token}`)).body.viewer
+check('receiver has 5 chits', receiverView.you.hand.length === 5, `got ${receiverView.you.hand.length}`)
+check('receiver chit locked', receiverView.you.lockedChitId === passBody.chitId)
+const lockedAttempt = await post(`/api/parchi/rooms/${roomId}/pass`, { ...ids[nextSeat], chitId: passBody.chitId, version: receiverView.version })
 check('locked chit cannot be passed', lockedAttempt.status === 422 && lockedAttempt.body.code === 'CHIT_LOCKED')
 
 const fourOfAKind = (hand) => {
@@ -123,12 +142,12 @@ const fourOfAKind = (hand) => {
 }
 // A five-chit hand can already contain four of a kind, so only assert the rejection when it does not.
 let earlyWinner = null
-if (!fourOfAKind(p2View.you.hand)) {
-  const badClaim = await post(`/api/parchi/rooms/${roomId}/win`, ids[1])
+if (!fourOfAKind(receiverView.you.hand)) {
+  const badClaim = await post(`/api/parchi/rooms/${roomId}/win`, ids[nextSeat])
   check('invalid win claim rejected', badClaim.status === 422 && badClaim.body.code === 'INVALID_CLAIM', JSON.stringify(badClaim).slice(0, 300))
   check('game still active after invalid claim', badClaim.body.viewer.status === 'active')
 } else {
-  const goodClaim = await post(`/api/parchi/rooms/${roomId}/win`, ids[1])
+  const goodClaim = await post(`/api/parchi/rooms/${roomId}/win`, ids[nextSeat])
   check('five-chit hand with four of a kind wins', goodClaim.status === 200 && goodClaim.body.viewer.status === 'finished', JSON.stringify(goodClaim).slice(0, 300))
   earlyWinner = goodClaim.body.viewer || null
 }
@@ -184,17 +203,38 @@ for (let step = 0; step < 600 && !finished; step += 1) {
 check('round reached a winner', finished, `state=${lastViewer?.status} round=${lastViewer?.round}`)
 if (finished) {
   const winnerId = lastViewer.winner.id
+  const expectedPoints = [100, 200, 300, 400][lastViewer.winner.category]
+  check('winner is awarded their category points', lastViewer.winner.points === expectedPoints, JSON.stringify(lastViewer.winner))
+  check(
+    'win event carries the awarded points',
+    (lastViewer.events || []).some((event) => event.type === 'win' && event.points === expectedPoints),
+    JSON.stringify(lastViewer.events?.slice(-3)),
+  )
   const lb1 = await get(`/api/parchi/leaderboard?playerId=${winnerId}`)
   const winnerStats = lb1.body.players.find((p) => p.id === winnerId)
-  check('winner recorded on leaderboard', winnerStats && winnerStats.wins >= 1 && winnerStats.points >= 10, JSON.stringify(winnerStats))
+  check(
+    'winner recorded on leaderboard with category points',
+    winnerStats && winnerStats.wins >= 1 && winnerStats.points === expectedPoints,
+    JSON.stringify(winnerStats),
+  )
   check('winner rank returned', Number.isInteger(lb1.body.yourRank) && lb1.body.yourRank >= 1, JSON.stringify(lb1.body.yourRank))
   const gamePlayers = lb1.body.players.filter((p) => p.id.startsWith('player-') && p.id.endsWith(stamp))
   check('all four players got the game counted', gamePlayers.length === 4 && gamePlayers.every((p) => p.gamesPlayed === 1), JSON.stringify(gamePlayers.map((p) => [p.name, p.gamesPlayed])))
+  check(
+    'only the winner scored points',
+    gamePlayers.filter((p) => p.points > 0).length === 1,
+    JSON.stringify(gamePlayers.map((p) => [p.name, p.points])),
+  )
   const afterFinish = await post(`/api/parchi/rooms/${roomId}/pass`, { ...creds[winnerId], chitId: 'x', version: lastViewer.version })
   check('no pass actions after finish', afterFinish.status === 409, JSON.stringify(afterFinish))
   const rematchRes = await post(`/api/parchi/rooms/${roomId}/rematch`, ids[0])
   check('host rematch starts new round', rematchRes.status === 200 && rematchRes.body.viewer.status === 'active' && rematchRes.body.viewer.round === 2, JSON.stringify(rematchRes).slice(0, 200))
   check('rematch clears winner', rematchRes.body.viewer.winner === null)
+  check(
+    'rematch starts with the previous winner',
+    rematchRes.body.viewer.turn?.playerId === winnerId,
+    JSON.stringify({ turn: rematchRes.body.viewer.turn, winnerId }),
+  )
   const nonHostRematch = await post(`/api/parchi/rooms/${roomId}/rematch`, ids[1])
   check('non-host cannot rematch', nonHostRematch.status === 403)
 }

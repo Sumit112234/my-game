@@ -1,17 +1,18 @@
 'use client'
 
 import { X } from 'lucide-react'
+import { SEAT_COLORS } from '@/lib/parchi/client'
 
 export default function PlayerSeat({ player, isYou, status, row = false, onKick, kicking = false, kickLabel }) {
   const initial = player.name.trim().charAt(0).toUpperCase() || '?'
-  const seatColor = ['#00ff88', '#00d4ff', '#ff00aa', '#ffe14d'][player.seat] || '#00d4ff'
+  const seatColor = SEAT_COLORS[player.seat] || SEAT_COLORS[1]
 
   return (
     <div
       className={`parchi-seat ${row ? 'parchi-seat-row' : ''} ${player.isTurn ? 'parchi-seat-turn' : ''} ${
         player.online ? '' : 'parchi-seat-offline'
       }`}
-      style={{ '--seat': seatColor, '--seat-soft': `${seatColor}33` }}
+      style={{ '--seat': seatColor, '--seat-soft': `color-mix(in srgb, ${seatColor} 22%, transparent)` }}
     >
       <span className="parchi-avatar" aria-hidden="true">
         {initial}

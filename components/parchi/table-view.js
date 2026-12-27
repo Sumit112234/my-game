@@ -11,6 +11,7 @@ import RulesCard from './rules-card'
 import DealIntro from './deal-intro'
 
 const INTRO_KEY_PREFIX = 'parchiDealShown:'
+const COMPACT_QUERY = '(max-width: 639px)'
 
 function introWasShown(roomId, key) {
   try {
@@ -28,6 +29,7 @@ function markIntroShown(roomId, key) {
 
 export default function TableView({ viewer, you, isHost, pending, onPass, onWin, onRematch, onShowResult, onNotice }) {
   const [selectedId, setSelectedId] = useState(null)
+  const [compactScreen, setCompactScreen] = useState(false)
   const [intro, setIntro] = useState(null)
   const [fly, setFly] = useState(null)
   const [catchId, setCatchId] = useState(null)
@@ -56,6 +58,16 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
   useEffect(() => {
     setSelectedId(null)
   }, [handKey])
+
+  // On phones a tap on a chit passes it straight away, so the hand needs to know the layout.
+  useEffect(() => {
+    const query = window.matchMedia?.(COMPACT_QUERY)
+    if (!query) return undefined
+    const sync = () => setCompactScreen(query.matches)
+    sync()
+    query.addEventListener?.('change', sync)
+    return () => query.removeEventListener?.('change', sync)
+  }, [])
 
   // Shuffle + deal opener: once per round per browser tab, skipped for reduced motion.
   useEffect(() => {
@@ -183,6 +195,17 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
       onNotice('info', 'You just received that chit — it is locked for this turn. Pass a different one.')
       return
     }
+    if (compactScreen) {
+      if (finished || introActive || pending === 'pass') return
+      if (!isMyTurn) {
+        onNotice('info', `Hold on — it is ${turnPlayer?.name || 'another player'}'s turn.`)
+        return
+      }
+      unlockParchiAudio()
+      setSelectedId(null)
+      onPass(chitId)
+      return
+    }
     const next = selectedId === chitId ? null : chitId
     if (next) {
       unlockParchiAudio()
@@ -197,7 +220,9 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
   if (finished) {
     kicker = 'ROUND COMPLETE'
     headline = viewer.winner?.name || 'Round over'
-    subline = viewer.winner?.label ? `Four ${viewer.winner.label} chits collected` : 'Round complete'
+    subline = viewer.winner?.label
+      ? `Four ${viewer.winner.label} chits · +${viewer.winner.points ?? 0} pts`
+      : 'Round complete'
   } else if (isMyTurn) {
     kicker = 'YOUR TURN'
     headline = 'Pass a chit'
@@ -214,9 +239,13 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
 
   let banner
   if (finished) {
-    banner = `Round ${viewer.round} complete — ${viewer.winner?.name} wins with four ${viewer.winner?.label} chits`
+    banner = `Round ${viewer.round} complete — ${viewer.winner?.name} wins with four ${viewer.winner?.label} chits (+${
+      viewer.winner?.points ?? 0
+    } pts)`
   } else if (isMyTurn) {
-    banner = `Your turn — pass one chit to ${right?.name}, the seat on your right`
+    banner = compactScreen
+      ? `Your turn — tap a chit to pass it to ${right?.name}`
+      : `Your turn — pass one chit to ${right?.name}, the seat on your right`
   } else if (you) {
     banner = turnOffline
       ? `${turnPlayer.name} went offline. The round pauses until they reconnect.`
@@ -240,6 +269,19 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
     hint = 'You are watching this round from the rail. Ask the host for a seat at the next table.'
   }
 
+  let tapHint
+  if (finished) {
+    tapHint = viewer.winner?.id === you?.id ? 'You took this round. Stay for the rematch?' : 'Keep an eye on the table for the next round.'
+  } else if (isMyTurn) {
+    tapHint = lockedId
+      ? 'The chit that just arrived is locked — tap any other chit to pass it.'
+      : `Tap a chit to send it straight to ${right?.name}.`
+  } else if (you) {
+    tapHint = `Hold tight — ${turnPlayer?.name} is choosing.`
+  } else {
+    tapHint = 'You are watching this round from the rail.'
+  }
+
   const catchClass = (player) => (player && catchId === player.id ? 'parchi-pos-catch' : '')
 
   return (
@@ -249,7 +291,7 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
           {banner}
         </p>
 
-        <div ref={tableRef} className="parchi-table glass rounded-3xl border border-white/10 p-4 sm:p-6">
+        <div ref={tableRef} className="parchi-table glass rounded-3xl border border-ink/10 p-4 sm:p-6">
           <div className={`parchi-pos parchi-pos-left ${catchClass(left)}`} data-seat-id={left?.id}>
             {left && <PlayerSeat player={left} isYou={you?.id === left.id} status={viewer.status} />}
           </div>
@@ -284,14 +326,14 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
         {you ? (
           <section
             ref={handRef}
-            className={`glass rounded-3xl border border-white/10 p-4 sm:p-6 ${shaking ? 'parchi-hand-shake' : ''} ${
+            className={`glass rounded-3xl border border-ink/10 p-4 sm:p-6 ${shaking ? 'parchi-hand-shake' : ''} ${
               catchId === you.id ? 'parchi-hand-catch' : ''
             }`}
             aria-label="Your hand"
           >
             <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="font-mono text-[10px] tracking-[0.2em] text-white/45">
+                <p className="font-mono text-[10px] tracking-[0.2em] text-ink/45">
                   YOUR HAND · {cards.length} {cards.length === 1 ? 'CHIT' : 'CHITS'}
                 </p>
                 <h2 className="mt-1 font-display text-lg font-bold">
@@ -300,9 +342,13 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
                     : hasWinningHand
                       ? 'Four of a kind — claim the win!'
                       : lockedId
-                        ? 'One chit just arrived — it is locked this turn'
+                        ? compactScreen && isMyTurn
+                          ? 'Tap another chit to pass'
+                          : 'One chit just arrived — it is locked this turn'
                         : isMyTurn
-                          ? 'Pick a chit to pass'
+                          ? compactScreen
+                            ? 'Tap a chit to pass'
+                            : 'Pick a chit to pass'
                           : 'Keep an eye on your set'}
                 </h2>
               </div>
@@ -319,15 +365,16 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
                   entering={chit.id === lockedId}
                   winning={hasWinningHand && chit.category === winningCat}
                   odd={hasWinningHand && chit.category !== winningCat}
+                  tapReady={compactScreen && isMyTurn && !finished && !introActive && chit.id !== lockedId}
                   onSelect={handleSelect}
                 />
               ))}
             </div>
 
-            <div className="mt-5 border-t border-white/10 pt-4">
-              <p className="mb-3 text-sm leading-relaxed text-white/50 sm:hidden">{hint}</p>
+            <div className="mt-5 border-t border-ink/10 pt-4">
+              <p className="mb-3 text-sm leading-relaxed text-ink/50 sm:hidden">{tapHint}</p>
               <div className="parchi-actions">
-                <p className="hidden max-w-md text-sm leading-relaxed text-white/50 sm:block">{hint}</p>
+                <p className="hidden max-w-md text-sm leading-relaxed text-ink/50 sm:block">{hint}</p>
                 <div className="parchi-actions-buttons">
                   {finished ? (
                     <>
@@ -363,7 +410,7 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
                         type="button"
                         onClick={() => selected && onPass(selected.id)}
                         disabled={!isMyTurn || !selected || pending === 'pass' || introActive}
-                        className="parchi-btn-pass justify-center px-4 py-3.5 sm:px-6 sm:py-3"
+                        className="parchi-pass-btn parchi-btn-pass justify-center px-4 py-3.5 sm:px-6 sm:py-3"
                       >
                         {pending === 'pass' ? 'PASSING…' : 'PASS CHIT →'}
                       </button>
@@ -374,9 +421,9 @@ export default function TableView({ viewer, you, isHost, pending, onPass, onWin,
             </div>
           </section>
         ) : (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-5 py-4">
-            <p className="flex items-center gap-2 text-sm text-white/50">
-              <Eye className="size-4 text-neon-blue" aria-hidden="true" />
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-ink/10 bg-ink/[0.03] px-5 py-4">
+            <p className="flex items-center gap-2 text-sm text-ink/50">
+              <Eye className="size-4 text-info" aria-hidden="true" />
               You are spectating. Player hands stay hidden until you take a seat.
             </p>
           </div>

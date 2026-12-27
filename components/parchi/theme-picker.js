@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Palette } from 'lucide-react'
 import { PRESET_THEMES } from '@/lib/parchi/themes'
-import { CATEGORY_COLORS } from '@/lib/parchi/client'
+import { CATEGORY_COLORS, CATEGORY_POINTS } from '@/lib/parchi/client'
 
 const EMPTY_CUSTOM = ['', '', '', '']
 
@@ -32,10 +32,10 @@ export default function ThemePicker({ theme, isHost, status, pending, onSelect }
   }
 
   return (
-    <section className="glass rounded-2xl border border-white/10 p-5" aria-labelledby="parchi-theme-title">
+    <section className="glass rounded-2xl border border-ink/10 p-5" aria-labelledby="parchi-theme-title">
       <header className="flex items-center justify-between gap-3">
-        <span className="font-mono text-[10px] tracking-[0.2em] text-white/50">CHIT THEME</span>
-        <Palette className="size-4 text-neon-pink" aria-hidden="true" />
+        <span className="font-mono text-[10px] tracking-[0.2em] text-ink/50">CHIT THEME</span>
+        <Palette className="size-4 text-accent" aria-hidden="true" />
       </header>
 
       <h2 id="parchi-theme-title" className="mt-2 font-display text-xl font-bold">
@@ -46,18 +46,24 @@ export default function ThemePicker({ theme, isHost, status, pending, onSelect }
           <li
             key={`${label}-${index}`}
             className="parchi-cat-chip"
-            style={{ '--chit': CATEGORY_COLORS[index], '--chit-soft': `${CATEGORY_COLORS[index]}22` }}
+            style={{
+              '--chit': CATEGORY_COLORS[index],
+              '--chit-soft': `color-mix(in srgb, ${CATEGORY_COLORS[index]} 14%, transparent)`,
+            }}
           >
             <span className="parchi-cat-dot" aria-hidden="true" />
             {label}
+            <span className="parchi-cat-pts">{theme?.points?.[index] ?? CATEGORY_POINTS[index]} PTS</span>
           </li>
         ))}
       </ul>
-      <p className="mt-3 font-mono text-[10px] tracking-[0.14em] text-white/35">4 CHITS PER CATEGORY · 16 CHITS TOTAL</p>
+      <p className="mt-3 font-mono text-[10px] tracking-[0.14em] text-ink/35">
+        4 CHITS PER CATEGORY · SETS PAY 100 / 200 / 300 / 400 PTS
+      </p>
 
       {editable && (
-        <div className="mt-5 border-t border-white/10 pt-4">
-          <p className="mb-2 font-mono text-[10px] tracking-[0.18em] text-white/45">HOST · PICK THE THEME</p>
+        <div className="mt-5 border-t border-ink/10 pt-4">
+          <p className="mb-2 font-mono text-[10px] tracking-[0.18em] text-ink/45">HOST · PICK THE THEME</p>
           <div className="flex flex-wrap gap-2">
             {PRESET_THEMES.map((preset) => {
               const active = theme?.key === preset.key
@@ -92,7 +98,7 @@ export default function ThemePicker({ theme, isHost, status, pending, onSelect }
 
           {customOpen && (
             <form onSubmit={submitCustom} className="mt-4">
-              <p className="mb-2 font-mono text-[10px] tracking-[0.16em] text-white/45">FOUR CATEGORIES FOR YOUR OWN THEME</p>
+              <p className="mb-2 font-mono text-[10px] tracking-[0.16em] text-ink/45">FOUR CATEGORIES FOR YOUR OWN THEME</p>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {custom.map((value, index) => (
                   <label key={index} className="block">
@@ -121,7 +127,7 @@ export default function ThemePicker({ theme, isHost, status, pending, onSelect }
       )}
 
       {status === 'waiting' && !isHost && (
-        <p className="mt-4 text-sm text-white/40">The host picks the theme before the round begins.</p>
+        <p className="mt-4 text-sm text-ink/40">The host picks the theme before the round begins.</p>
       )}
     </section>
   )
